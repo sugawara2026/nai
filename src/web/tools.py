@@ -7,6 +7,8 @@ NAI はここにある関数でそれを実行し、結果を AI に返す。
   files    : ファイル読み込み → list_files, read_file
   calc     : 計算             → calculator
   datetime : 日時の取得       → get_datetime
+  weather / news / train : バトラーの情報（v9）
+  household: 家計簿           → add_household_entry, get_household_summary, list_household_entries（v10）
 """
 import ast
 import math
@@ -15,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import butler
 import files
+import household
 import knowledge
 
 JST = timezone(timedelta(hours=9))
@@ -58,6 +61,12 @@ TOOLBOX = [
         "description": "電車の遅れ・運休の情報を調べる（公共交通オープンデータセンター。キーの登録が必要）",
         "tools": ["get_train_status"],
     },
+    {
+        "key": "household",
+        "label": "家計簿",
+        "description": "家計簿に収入・支出を記録し、月の合計や予算との比較、記録の一覧を調べる",
+        "tools": ["add_household_entry", "get_household_summary", "list_household_entries"],
+    },
 ]
 TOOLBOX_KEYS = [t["key"] for t in TOOLBOX]
 
@@ -73,6 +82,10 @@ PROMPT_HINTS = {
     "news": "最近の出来事やニュースを聞かれたら、search_news で確かめ、見出しとリンクを添えて答えてください。"
             "あなたの知識は古い可能性があるので、最新の情報は必ず道具で調べてください。",
     "train": "電車の遅れや運休を聞かれたら、get_train_status で確かめてください。",
+    "household": "「〇〇で△△円使った」「給料が入った」などと言われたら、add_household_entry で家計簿に記録し、"
+                 "記録した日付・分類・金額を一言で伝えてください。日付の指定がなければ今日になります。"
+                 "金額がわからないときは記録せずに聞き返してください。"
+                 "支出や予算について聞かれたら、get_household_summary や list_household_entries で確かめてから答えてください。",
 }
 
 # 画面に「〇〇を使っています」と出すときの名前
@@ -86,6 +99,9 @@ LABELS = {
     "get_weather": "天気",
     "search_news": "ニュース",
     "get_train_status": "電車の運行情報",
+    "add_household_entry": "家計簿に記録",
+    "get_household_summary": "家計簿の集計",
+    "list_household_entries": "家計簿の一覧",
 }
 
 # AI に見せる道具の説明（Bedrock の toolSpec の形）
@@ -145,6 +161,41 @@ SPECS = {
                 "type": "array", "items": {"type": "string"},
                 "description": "路線名（例：山手線、銀座線）。省略するとバトラー設定の路線",
             }},
+        }},
+    },
+    "add_household_entry": {
+        "name": "add_household_entry",
+        "description": "家計簿に収入または支出を1件記録する。記録した内容を返す。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["expense", "income"], "description": "expense=支出、income=収入"},
+                "amount": {"type": "integer", "description": "金額（円）"},
+                "category": {"type": "string", "description": "分類。get_household_summary で分類の一覧がわかる。"
+                                                            "支出の例：食費、日用品、交通費。合わなければ「その他」"},
+                "memo": {"type": "string", "description": "メモ（店名や品目など）"},
+                "date": {"type": "string", "description": "日付 YYYY-MM-DD。省略すると今日"},
+            },
+            "required": ["kind", "amount", "category"],
+        }},
+    },
+    "get_household_summary": {
+        "name": "get_household_summary",
+        "description": "家計簿の月の集計を返す。支出・収入・差し引きの合計、分類ごとの支出と予算、使える分類の一覧。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"month": {"type": "string", "description": "月 YYYY-MM。省略すると今月"}},
+        }},
+    },
+    "list_household_entries": {
+        "name": "list_household_entries",
+        "description": "家計簿の月の記録を日付順に返す。分類で絞り込める。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "month": {"type": "string", "description": "月 YYYY-MM。省略すると今月"},
+                "category": {"type": "string", "description": "この分類だけにする（省略するとすべて）"},
+            },
         }},
     },
     "get_datetime": {
@@ -234,6 +285,21 @@ def run(name, args, allowed, context=None):
         if name == "get_train_status":
             lines = args.get("lines") or None
             return butler.trains([str(x) for x in lines][:10] if isinstance(lines, list) else None), True
+        if name == "add_household_entry":
+            entry = household.add(args.get("date"), args.get("kind", "expense"), args.get("amount"),
+                                  args.get("category"), args.get("memo", ""), source="chat")
+            return {"recorded": entry}, True
+        if name == "get_household_summary":
+            settings = household.get_settings()
+            result = household.summary(args.get("month"), settings=settings)
+            result["expense_category_names"] = [c["name"] for c in settings["expense"]]
+            result["income_category_names"] = settings["income"]
+            return result, True
+        if name == "list_household_entries":
+            entries = household.list_month(args.get("month"))
+            if args.get("category"):
+                entries = [e for e in entries if e["category"] == args["category"]]
+            return {"entries": entries[-200:], "count": len(entries)}, True
         if name == "get_datetime":
             now = datetime.now(JST)
             return {

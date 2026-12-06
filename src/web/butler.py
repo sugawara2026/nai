@@ -1,4 +1,4 @@
-"""NAI v9: バトラー（情報）
+"""NAI v9: バトラー（情報）。v10 で毎朝のお知らせに家計簿を追加
 
 - 設定（地域・路線・ニュースのキーワード・お知らせの時刻）を DynamoDB（nai-settings）に保存する
 - 天気   : 気象庁の公開データ（キー不要）
@@ -17,6 +17,7 @@ from email.utils import parsedate_to_datetime
 import boto3
 
 import config
+import household
 
 JST = timezone(timedelta(hours=9))
 SETTINGS_TABLE = os.environ.get("NAI_SETTINGS_TABLE", "nai-settings")
@@ -239,6 +240,10 @@ def compose_briefing(bedrock):
             data[name] = fn(settings=settings)
         except Exception as e:
             data[name] = {"error": f"取得できませんでした（{e}）"}
+    try:
+        data["家計簿"] = household.brief()
+    except Exception as e:
+        data["家計簿"] = {"error": f"取得できませんでした（{e}）"}
     now = datetime.now(JST)
     today = now.strftime("%Y年%m月%d日") + "（" + "月火水木金土日"[now.weekday()] + "）"
     model = config.find_model(config.ROUTER_MODEL_ID)
@@ -247,9 +252,11 @@ def compose_briefing(bedrock):
         system=[{"text": (
             "あなたは主人に仕える有能な執事（バトラー）です。集めた情報から、朝のお知らせを日本語で書いてください。\n"
             "- メールで読むので、Markdown の記号（# や ** や表）は使わず、ふつうの文字だけで書く\n"
-            "- 最初に一言のあいさつ。続けて【天気】【電車】【ニュース】の順に、要点を短く\n"
+            "- 最初に一言のあいさつ。続けて【天気】【電車】【ニュース】【家計簿】の順に、要点を短く\n"
             "- 天気は今日の天気・最高/最低気温・傘が要るか。電車は遅れや運休があるものだけ（なければ「平常どおり」）\n"
             "- ニュースは大事そうなものを最大5件、1件1〜2行で。最後にリンクを付ける\n"
+            "- 家計簿は今月の支出の合計と予算を1〜2行で。予算に近い・超えた分類があれば一言注意する。"
+            "記録がなければ【家計簿】は省く\n"
             "- 取得できなかった情報は、その旨を一言だけ書く。情報にないことは書かない"
         )}],
         messages=[{"role": "user", "content": [{"text": f"今日は {today} です。\n\n" + json.dumps(data, ensure_ascii=False)}]}],

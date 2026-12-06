@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v9 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, model switching and usage display
+Description: NAI v10 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, household budget, model switching and usage display
 
 Globals:
   Function:
@@ -40,6 +40,7 @@ Resources:
           NAI_AGENTS_TABLE: !Ref AgentsTable
           NAI_SKILLS_TABLE: !Ref SkillsTable
           NAI_SETTINGS_TABLE: !Ref SettingsTable
+          NAI_HOUSEHOLD_TABLE: !Ref HouseholdTable
           NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
@@ -72,6 +73,8 @@ Resources:
             TableName: !Ref SkillsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref SettingsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HouseholdTable
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt BriefingTopic.TopicName
         # ファイルの保存先（S3）を読み書きする権限
@@ -90,12 +93,15 @@ Resources:
       Environment:
         Variables:
           NAI_SETTINGS_TABLE: !Ref SettingsTable
+          NAI_HOUSEHOLD_TABLE: !Ref HouseholdTable
           NAI_USAGE_TABLE: !Ref UsageTable
           NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_ODPT_KEY_PARAM: /nai/odpt-key
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SettingsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HouseholdTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsageTable
         - SSMParameterReadPolicy:
@@ -122,6 +128,25 @@ Resources:
     Properties:
       TopicName: nai-briefing
       DisplayName: NAI
+
+  # 家計簿（月ごとに、日付順で並ぶ）
+  HouseholdTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-household
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: month
+          AttributeType: S
+        - AttributeName: entry_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: month
+          KeyType: HASH
+        - AttributeName: entry_id
+          KeyType: RANGE
 
   # バトラーなどの設定
   SettingsTable:

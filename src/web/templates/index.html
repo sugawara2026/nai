@@ -130,6 +130,37 @@
     .status-ok { color: #15803d; } .status-ng { color: #b45309; }
     .row2 { display: flex; gap: 12px; align-items: center; }
     .row2 input[type=time] { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; }
+    /* 家計簿 */
+    dialog.wide { width: min(820px, 96vw); }
+    .hhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .hhead h2 { margin: 0 auto 0 0; }
+    .hhead button { padding: 4px 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; cursor: pointer; }
+    #hmonth { font-weight: bold; min-width: 90px; text-align: center; }
+    #hsum { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; margin: 4px 0 10px; }
+    #hsum b { font-size: 16px; }
+    .neg { color: #b91c1c; } .pos { color: #15803d; }
+    #hbars { display: grid; grid-template-columns: 90px 1fr 150px; gap: 4px 8px; align-items: center;
+      font-size: 12px; margin-bottom: 12px; max-height: 180px; overflow-y: auto; }
+    .hbar { height: 10px; background: #f5f5f4; border-radius: 5px; overflow: hidden; }
+    .hbar span { display: block; height: 100%; background: #60a5fa; }
+    .hbar span.warn { background: #f59e0b; } .hbar span.over { background: #ef4444; }
+    .hnum { text-align: right; color: #57534e; }
+    #hform { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px;
+      background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px; }
+    #hform input, #hform select { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; }
+    #hform input[type=date] { width: 140px; } #hamount { width: 110px; } #hmemo { flex: 1; min-width: 120px; width: auto; }
+    #hform button { padding: 6px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    #hform button.primary { background: #1d4ed8; color: #fff; border: none; }
+    #hlist { max-height: 34vh; overflow-y: auto; margin-top: 10px; border: 1px solid #e7e5e4; border-radius: 8px; }
+    #hlist table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #hlist td { padding: 6px 8px; border-bottom: 1px solid #f5f5f4; }
+    #hlist td.amt { text-align: right; white-space: nowrap; }
+    #hlist tr.income td.amt { color: #15803d; }
+    #hlist td.ops { white-space: nowrap; text-align: right; }
+    #hlist td.ops button { border: none; background: none; cursor: pointer; padding: 2px 4px; }
+    #hlist .src { color: #a8a29e; font-size: 11px; }
+    #hlist .none { text-align: center; color: #a8a29e; padding: 20px; }
+    @media (max-width: 760px) { #hbars { grid-template-columns: 70px 1fr 110px; } }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
       flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
@@ -240,6 +271,7 @@
       <span id="modelinfo"></span>
     </div>
     <div>
+      <button type="button" id="hhbtn" title="家計簿">💰</button>
       <button type="button" id="butlerbtn" title="バトラー設定（天気・電車・ニュース・毎朝のお知らせ）">🎩</button>
       {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
       <button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
@@ -372,6 +404,49 @@
       <div class="dlg-buttons">
         <button type="button" id="bnow" style="margin-right:auto">今すぐお知らせを作る</button>
         <button type="button" id="bcancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="hdlg" class="wide">
+    <div class="hhead">
+      <h2>💰 家計簿</h2>
+      <button type="button" id="hprev" title="前の月">◀</button>
+      <span id="hmonth"></span>
+      <button type="button" id="hnext" title="次の月">▶</button>
+    </div>
+    <div id="hsum"></div>
+    <div id="hbars"></div>
+    <form id="hform">
+      <input type="date" id="hdate" required>
+      <select id="hkind"><option value="expense">支出</option><option value="income">収入</option></select>
+      <select id="hcat"></select>
+      <input type="text" id="hamount" inputmode="numeric" placeholder="金額（円）" required>
+      <input type="text" id="hmemo" maxlength="100" placeholder="メモ（店名・品目など）">
+      <button type="button" id="hreceipt" title="レシートの写真から読み取る">📷 レシート</button>
+      <input type="file" id="hreceiptpick" accept="image/*" hidden>
+      <button type="button" id="hcancel" hidden>やめる</button>
+      <button type="submit" class="primary" id="hsubmit">追加</button>
+    </form>
+    <div id="hlist"></div>
+    <div class="dlg-buttons">
+      <button type="button" id="hsetbtn">分類と予算</button>
+      <button type="button" id="hcsv" style="margin-right:auto">CSV で保存</button>
+      <button type="button" class="primary" id="hclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="hsdlg">
+    <form method="dialog" id="hsform">
+      <h2>分類と予算</h2>
+      <label for="hsexp">支出の分類と月の予算（1行に「分類 予算」。予算なしは 0）</label>
+      <textarea id="hsexp" placeholder="食費 40000&#10;日用品 8000&#10;その他 0"></textarea>
+      <label for="hsinc">収入の分類（1行に1つ）</label>
+      <textarea id="hsinc" style="height:70px" placeholder="給与&#10;その他収入"></textarea>
+      <p class="hint2">分類を消しても、その分類の記録は残ります。</p>
+      <div class="dlg-buttons">
+        <button type="button" id="hscancel" style="margin-left:auto">キャンセル</button>
         <button type="submit" class="primary">保存</button>
       </div>
     </form>
@@ -922,6 +997,247 @@
       } catch (err) { alert(err.message); }
       e.target.disabled = false;
       e.target.textContent = "今すぐお知らせを作る";
+    });
+
+    // ---- 家計簿 ----
+    const hdlg = document.getElementById("hdlg");
+    const hsdlg = document.getElementById("hsdlg");
+    let hMonth = "";          // 表示中の月 "2026-12"
+    let hData = null;         // サーバーから受け取った月のデータ
+    let hEditing = null;      // 直している記録 {month, id}（追加のときは null）
+    let hSource = "manual";   // レシートから読み取ったら "receipt"
+    const today = () => {
+      const d = new Date(Date.now() + 9 * 3600 * 1000);
+      return d.toISOString().slice(0, 10);
+    };
+    function shiftMonth(m, n) {
+      const [y, mo] = m.split("-").map(Number);
+      const d = new Date(Date.UTC(y, mo - 1 + n, 1));
+      return d.toISOString().slice(0, 7);
+    }
+    function fillCategories(kind, selected) {
+      const sel = document.getElementById("hcat");
+      const names = kind === "income" ? hData.settings.income : hData.settings.expense.map((c) => c.name);
+      sel.innerHTML = "";
+      for (const n of names) {
+        const o = document.createElement("option");
+        o.value = o.textContent = n;
+        sel.appendChild(o);
+      }
+      if (selected && !names.includes(selected)) {  // 消した分類の記録を直すとき
+        const o = document.createElement("option");
+        o.value = o.textContent = selected;
+        sel.appendChild(o);
+      }
+      if (selected) sel.value = selected;
+    }
+    function resetHForm() {
+      hEditing = null; hSource = "manual";
+      document.getElementById("hdate").value = hMonth === today().slice(0, 7) ? today() : hMonth + "-01";
+      document.getElementById("hkind").value = "expense";
+      fillCategories("expense");
+      document.getElementById("hamount").value = "";
+      document.getElementById("hmemo").value = "";
+      document.getElementById("hsubmit").textContent = "追加";
+      document.getElementById("hcancel").hidden = true;
+    }
+    function renderHousehold() {
+      const s = hData.summary;
+      const [y, m] = hMonth.split("-");
+      document.getElementById("hmonth").textContent = y + "年" + Number(m) + "月";
+      const yenj = (v) => v.toLocaleString("ja-JP") + "円";
+      document.getElementById("hsum").innerHTML = "";
+      const parts = [
+        ["支出", yenj(s.expense) + (s.budget ? " / 予算 " + yenj(s.budget) : ""), s.budget && s.expense > s.budget ? "neg" : ""],
+        ["収入", yenj(s.income), ""],
+        ["差し引き", (s.balance >= 0 ? "+" : "") + yenj(s.balance), s.balance >= 0 ? "pos" : "neg"],
+      ];
+      for (const [k, v, cls] of parts) {
+        const span = document.createElement("span");
+        span.textContent = k + " ";
+        const b = document.createElement("b");
+        b.textContent = v;
+        if (cls) b.className = cls;
+        span.appendChild(b);
+        document.getElementById("hsum").appendChild(span);
+      }
+      const bars = document.getElementById("hbars");
+      bars.innerHTML = "";
+      for (const c of s.categories) {
+        if (!c.amount && !c.budget) continue;
+        const name = document.createElement("div");
+        name.textContent = c.category;
+        const bar = document.createElement("div");
+        bar.className = "hbar";
+        const fill = document.createElement("span");
+        const base = c.budget || Math.max(...s.categories.map((x) => x.amount), 1);
+        fill.style.width = Math.min(100, (c.amount / base) * 100) + "%";
+        if (c.budget) fill.className = c.amount > c.budget ? "over" : c.amount >= c.budget * 0.8 ? "warn" : "";
+        bar.appendChild(fill);
+        const num = document.createElement("div");
+        num.className = "hnum";
+        num.textContent = yenj(c.amount) + (c.budget ? " / " + c.budget.toLocaleString("ja-JP") : "");
+        bars.append(name, bar, num);
+      }
+      const list = document.getElementById("hlist");
+      list.innerHTML = "";
+      if (!hData.entries.length) {
+        list.innerHTML = '<div class="none">この月の記録はまだありません</div>';
+        return;
+      }
+      const table = document.createElement("table");
+      for (const e of hData.entries.slice().reverse()) {
+        const tr = document.createElement("tr");
+        tr.className = e.kind;
+        const cells = [
+          e.date.slice(5).replace("-", "/"),
+          e.category,
+          e.memo + (e.source === "receipt" ? " 📷" : e.source === "chat" ? " 💬" : ""),
+          (e.kind === "income" ? "+" : "") + yenj(e.amount),
+        ];
+        cells.forEach((t, i) => {
+          const td = document.createElement("td");
+          td.textContent = t;
+          if (i === 3) td.className = "amt";
+          tr.appendChild(td);
+        });
+        const ops = document.createElement("td");
+        ops.className = "ops";
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎"; ed.title = "直す";
+        ed.addEventListener("click", () => {
+          hEditing = { month: e.month, id: e.id };
+          document.getElementById("hdate").value = e.date;
+          document.getElementById("hkind").value = e.kind;
+          fillCategories(e.kind, e.category);
+          document.getElementById("hamount").value = e.amount;
+          document.getElementById("hmemo").value = e.memo;
+          document.getElementById("hsubmit").textContent = "更新";
+          document.getElementById("hcancel").hidden = false;
+          document.getElementById("hamount").focus();
+        });
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "消す";
+        del.addEventListener("click", async () => {
+          if (!confirm(e.date + " " + e.category + " " + yenj(e.amount) + " を消しますか？")) return;
+          try {
+            await api("DELETE", "/api/household/" + e.month + "/" + encodeURIComponent(e.id));
+            await loadHousehold(hMonth);
+          } catch (err) { alert(err.message); }
+        });
+        ops.append(ed, del);
+        tr.appendChild(ops);
+        table.appendChild(tr);
+      }
+      list.appendChild(table);
+    }
+    async function loadHousehold(month, keepForm) {
+      hData = await api("GET", "/api/household" + (month ? "?month=" + month : ""));
+      hMonth = hData.month;
+      renderHousehold();
+      if (!keepForm) resetHForm();
+    }
+    document.getElementById("hhbtn").addEventListener("click", async () => {
+      try {
+        await loadHousehold(hMonth || "");
+        hdlg.showModal();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("hclose").addEventListener("click", () => hdlg.close());
+    document.getElementById("hprev").addEventListener("click", () => loadHousehold(shiftMonth(hMonth, -1)).catch((e) => alert(e.message)));
+    document.getElementById("hnext").addEventListener("click", () => loadHousehold(shiftMonth(hMonth, 1)).catch((e) => alert(e.message)));
+    document.getElementById("hkind").addEventListener("change", (e) => fillCategories(e.target.value));
+    document.getElementById("hcancel").addEventListener("click", resetHForm);
+    document.getElementById("hform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        date: document.getElementById("hdate").value,
+        kind: document.getElementById("hkind").value,
+        category: document.getElementById("hcat").value,
+        amount: document.getElementById("hamount").value,
+        memo: document.getElementById("hmemo").value,
+        source: hSource,
+      };
+      try {
+        if (hEditing) await api("PUT", "/api/household/" + hEditing.month + "/" + encodeURIComponent(hEditing.id), body);
+        else await api("POST", "/api/household", body);
+        await loadHousehold(body.date.slice(0, 7));
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("hcsv").addEventListener("click", () => {
+      location.href = "/api/household/csv?month=" + hMonth;
+    });
+
+    // レシート：スマホの写真は大きいので、長い辺 1600px の JPEG に縮めてから送る
+    function shrinkImage(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+          const c = document.createElement("canvas");
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(img.src);
+          c.toBlob((b) => (b ? resolve(b) : reject(new Error("写真を読み込めませんでした。"))), "image/jpeg", 0.85);
+        };
+        img.onerror = () => reject(new Error("この写真は読み込めませんでした（JPEG・PNG で撮ってください）。"));
+        img.src = URL.createObjectURL(file);
+      });
+    }
+    document.getElementById("hreceipt").addEventListener("click", () => document.getElementById("hreceiptpick").click());
+    document.getElementById("hreceiptpick").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      e.target.value = "";
+      if (!f) return;
+      const btn = document.getElementById("hreceipt");
+      btn.disabled = true; btn.textContent = "読み取り中…";
+      try {
+        const form = new FormData();
+        form.append("file", await shrinkImage(f), "receipt.jpg");
+        const res = await fetch("/api/household/receipt", { method: "POST", body: form });
+        let data = {};
+        try { data = await res.json(); } catch (err) { data = { error: "読み取りに失敗しました（" + res.status + "）。" }; }
+        if (res.status === 401 && data.login) { location.href = "/login"; return; }
+        if (!res.ok) throw new Error(data.error || "読み取りに失敗しました。");
+        const d = data.draft;
+        resetHForm();
+        hSource = "receipt";
+        document.getElementById("hdate").value = d.date;
+        document.getElementById("hkind").value = "expense";
+        fillCategories("expense", d.category);
+        document.getElementById("hamount").value = d.amount || "";
+        document.getElementById("hmemo").value = d.memo;
+        document.getElementById("hcancel").hidden = false;
+        document.getElementById("hamount").focus();
+        loadUsage();
+        alert("読み取りました（約" + yen(data.cost_jpy) + "円）。内容を確かめて「追加」を押してください。");
+      } catch (err) { alert(err.message); }
+      btn.disabled = false; btn.textContent = "📷 レシート";
+    });
+
+    // 分類と予算
+    document.getElementById("hsetbtn").addEventListener("click", () => {
+      document.getElementById("hsexp").value = hData.settings.expense.map((c) => c.name + " " + c.budget).join("\n");
+      document.getElementById("hsinc").value = hData.settings.income.join("\n");
+      hsdlg.showModal();
+    });
+    document.getElementById("hscancel").addEventListener("click", () => hsdlg.close());
+    document.getElementById("hsform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const expense = [];
+      for (const line of document.getElementById("hsexp").value.split("\n")) {
+        const t = line.trim();
+        if (!t) continue;
+        const m = t.match(/^(.+?)[\s　,，]+([\d,，]+)\s*円?$/);
+        expense.push(m ? { name: m[1].trim(), budget: Number(m[2].replace(/[,，]/g, "")) } : { name: t, budget: 0 });
+      }
+      const income = document.getElementById("hsinc").value.split("\n").map((x) => x.trim()).filter(Boolean);
+      try {
+        await api("PUT", "/api/household/settings", { expense, income });
+        hsdlg.close();
+        await loadHousehold(hMonth);
+      } catch (err) { alert(err.message); }
     });
 
     // ---- ファイル ----

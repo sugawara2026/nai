@@ -22,6 +22,7 @@ import agents
 import butler
 import config
 import files
+import household
 import projects
 import router
 import skills
@@ -568,8 +569,9 @@ BUTLER_AGENT = {
     "name": "バトラー",
     "description": "天気・電車の遅れ・ニュースなど、毎日の暮らしの情報を調べて教えてくれる執事",
     "instructions": "あなたは主人に仕える、有能で礼儀正しい執事です。丁寧語で、結論を先に、簡潔にお答えします。"
-                    "天気・電車・ニュースなど、今の情報は必ず道具で確かめてからお答えください。",
-    "tools": ["datetime", "calc", "weather", "news", "train"],
+                    "天気・電車・ニュースなど、今の情報は必ず道具で確かめてからお答えください。"
+                    "家計簿の記帳と、支出のご相談も承ります。",
+    "tools": ["datetime", "calc", "weather", "news", "train", "household"],
 }
 
 
@@ -622,12 +624,23 @@ def butler_save():
             "notify_time": notify_time, "notify_enabled": bool(data.get("notify_enabled")),
         })
         created = False
-        if not any(a["name"] == BUTLER_AGENT["name"] for a in agents.list_all()):
+        existing = next((a for a in agents.list_items() if a["name"] == BUTLER_AGENT["name"]), None)
+        if not existing:
             agents.create(
                 BUTLER_AGENT["name"], BUTLER_AGENT["description"], BUTLER_AGENT["instructions"],
                 config.DEFAULT_MODEL_ID, BUTLER_AGENT["tools"],
             )
             created = True
+        else:
+            # 新しい版で増えた道具（v10 の家計簿など）を、すでにあるバトラーにも足す
+            have = list(existing.get("tools", []))
+            missing = [t for t in BUTLER_AGENT["tools"] if t not in have]
+            if missing:
+                agents.update(
+                    existing["agent_id"], existing["name"], existing.get("description", ""),
+                    existing.get("instructions", ""), existing.get("model_id", config.DEFAULT_MODEL_ID),
+                    have + missing, existing.get("skills", []), existing.get("knowledge", []),
+                )
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
     return jsonify(ok=True, agent_created=created)
@@ -646,6 +659,114 @@ def butler_briefing():
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "Bedrock/SNS")
     return jsonify(text=text, emailed=emailed, cost_jpy=jpy(cost))
+
+
+# ---- 家計簿（v10） ----
+
+RECEIPT_FORMATS = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png", "webp": "webp", "gif": "gif"}
+RECEIPT_MAX_BYTES = 3_750_000
+
+
+@app.get("/api/household")
+@login_required
+def household_get():
+    """月の記録・集計と、分類・予算の設定"""
+    try:
+        month = household.check_month(request.args.get("month"))
+        settings = household.get_settings()
+        entries = household.list_month(month)
+        summary = household.summary(month, entries=entries, settings=settings)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(month=month, entries=entries, summary=summary, settings=settings)
+
+
+@app.post("/api/household")
+@login_required
+def household_add():
+    """記録を1件追加する"""
+    d = request.get_json(silent=True) or {}
+    try:
+        entry = household.add(d.get("date"), d.get("kind"), d.get("amount"), d.get("category"), d.get("memo"),
+                              source="receipt" if d.get("source") == "receipt" else "manual")
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(entry=entry)
+
+
+@app.route("/api/household/<month>/<entry_id>", methods=["PUT", "DELETE"])
+@login_required
+def household_entry(month, entry_id):
+    """記録を直す・消す"""
+    try:
+        if request.method == "DELETE":
+            household.delete(month, entry_id)
+            return jsonify(ok=True)
+        entry = household.update(month, entry_id, request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    if not entry:
+        return jsonify(error="その記録は見つかりません。"), 404
+    return jsonify(entry=entry)
+
+
+@app.put("/api/household/settings")
+@login_required
+def household_settings():
+    """分類と予算を保存する"""
+    d = request.get_json(silent=True) or {}
+    try:
+        settings = household.save_settings(d.get("expense") or [], d.get("income") or [])
+    except (ValueError, TypeError) as e:
+        return jsonify(error=str(e) or "入力が正しくありません。"), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(settings=settings)
+
+
+@app.post("/api/household/receipt")
+@login_required
+def household_receipt():
+    """レシートの写真を AI に読ませて、記録の下書きを作る（保存はしない）"""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify(error="写真を選んでください。"), 400
+    ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+    image_format = RECEIPT_FORMATS.get(ext)
+    if not image_format:
+        return jsonify(error="写真は JPEG・PNG・WebP・GIF に対応しています。"), 400
+    data = f.read()
+    if not data or len(data) > RECEIPT_MAX_BYTES:
+        return jsonify(error="写真が大きすぎます（3.75MB まで）。"), 400
+    try:
+        draft, cost = household.read_receipt(bedrock(), data, image_format)
+        store.add_monthly_usage(cost)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "Bedrock")
+    if "error" in draft:
+        return jsonify(error=draft["error"], cost_jpy=jpy(cost)), 422
+    return jsonify(draft=draft, cost_jpy=jpy(cost))
+
+
+@app.get("/api/household/csv")
+@login_required
+def household_csv():
+    """月の記録を CSV でダウンロードする"""
+    try:
+        month = household.check_month(request.args.get("month"))
+        body = household.to_csv(month)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return Response(body, mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=household-{month}.csv"})
 
 
 @app.get("/api/files")
