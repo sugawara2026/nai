@@ -61,10 +61,26 @@ def index():
     """チャット画面を表示する"""
     return render_template(
         "index.html",
-        model_name=config.MODEL_NAME,
+        models=public_models(),
+        default_model_id=config.DEFAULT_MODEL_ID,
         user=session.get("user", ""),
         auth_enabled=auth_enabled(),
     )
+
+
+def public_models():
+    """画面に渡すモデルの一覧（出力 1,000 文字あたりのおおよその料金も付ける）"""
+    result = []
+    for m in config.MODELS:
+        # 日本語はおおよそ 1 文字 ≒ 1 トークンとして計算する
+        per_1000_chars = 1000 * m["output_usd"] / 1_000_000 * config.USD_JPY
+        result.append({**m, "jpy_per_1000_chars": round(per_1000_chars, 1)})
+    return result
+
+
+def jpy(micro):
+    """100万分の1ドル → 円（小数第2位まで）"""
+    return round(config.micro_usd_to_jpy(micro), 2)
 
 
 def history_for_model(items):
@@ -80,7 +96,7 @@ def history_for_model(items):
 ERROR_MESSAGES = {
     "AccessDeniedException": "モデルを使う権限がありません。Claude の利用申請（利用目的フォーム）が済んでいるか確認してください。",
     "ValidationException": "リクエストの内容が受け付けられませんでした。config.py のモデル ID が正しいか確認してください。",
-    "ResourceNotFoundException": "モデルが見つかりません。config.py のモデル ID が正しいか確認してください。",
+    "ResourceNotFoundException": "モデルが見つかりません。このアカウントで使えるモデルか、tools\\check_models.py で確認してください。",
     "ThrottlingException": "混み合っています。少し待ってからもう一度送ってください。",
     "ServiceUnavailableException": "Bedrock が一時的に使えません。少し待ってからもう一度送ってください。",
     "ModelTimeoutException": "回答に時間がかかりすぎました。もう一度送ってください。",
@@ -136,11 +152,19 @@ def conversation(conversation_id):
         items = store.get_messages(conversation_id)
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
-    messages = [
-        {"role": m["role"], "text": m["text"], "html": to_html(m["text"]) if m["role"] == "assistant" else ""}
-        for m in items
-    ]
-    return jsonify(id=conversation_id, title=conv.get("title", ""), messages=messages)
+    names = {m["id"]: m["name"] for m in config.MODELS}
+    messages = []
+    for m in items:
+        msg = {"role": m["role"], "text": m["text"], "html": ""}
+        if m["role"] == "assistant":
+            msg["html"] = to_html(m["text"])
+            msg["cost_jpy"] = jpy(int(m.get("cost_micro_usd", 0)))
+            msg["model_name"] = names.get(m.get("model_id", ""), m.get("model_id", ""))
+        messages.append(msg)
+    return jsonify(
+        id=conversation_id, title=conv.get("title", ""), messages=messages,
+        model_id=conv.get("model_id", ""), total_jpy=jpy(int(conv.get("cost_micro_usd", 0))),
+    )
 
 
 @app.patch("/api/conversations/<conversation_id>")
@@ -176,6 +200,23 @@ def delete(conversation_id):
     return jsonify(ok=True)
 
 
+@app.get("/api/usage")
+@login_required
+def usage():
+    """今月の使用料（Bedrock 分の概算）と、AWS の請求額（1日1回取得）"""
+    try:
+        u = store.get_monthly_usage()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    bill = u["aws_bill_usd"]
+    return jsonify(
+        month_jpy=jpy(u["bedrock_micro_usd"]),
+        budget_jpy=config.BUDGET_JPY,
+        aws_bill_jpy=round(float(bill) * config.USD_JPY) if bill is not None else None,
+        aws_bill_updated_at=u["aws_bill_updated_at"],
+    )
+
+
 @app.get("/healthz")
 def healthz():
     """起動確認用（Lambda Web Adapter が NAI の準備ができたかを確かめる）"""
@@ -191,10 +232,10 @@ def ndjson(obj):
 @login_required
 def chat():
     """あなたの発言を受け取り、Claude の回答を少しずつ（ストリーミングで）返して、最後に保存する"""
-    if not config.MODEL_ID:
-        return jsonify(error="config.py の MODEL_ID が空です。モデル ID を設定してください。"), 500
-
     data = request.get_json(silent=True) or {}
+    model = config.find_model(data.get("model_id") or config.DEFAULT_MODEL_ID)
+    if not model:
+        return jsonify(error="選ばれたモデルが一覧にありません。画面を再読み込みしてください。"), 400
     text = data.get("text")
     conversation_id = data.get("conversation_id")
     if not isinstance(text, str) or not text.strip():
@@ -223,7 +264,7 @@ def chat():
         # Claude の回答を、届いた分から順に画面へ送る
         try:
             response = bedrock().converse_stream(
-                modelId=config.MODEL_ID,
+                modelId=model["id"],
                 system=[{"text": config.SYSTEM_PROMPT}],
                 messages=history,
                 inferenceConfig={"maxTokens": config.MAX_TOKENS},
@@ -242,17 +283,20 @@ def chat():
             return
 
         reply = "".join(parts)
+        input_tokens = usage.get("inputTokens", 0)
+        output_tokens = usage.get("outputTokens", 0)
+        cost = config.cost_micro_usd(model, input_tokens, output_tokens)
         # 回答が全部届いたら、あなたの発言と回答の両方を保存する
         try:
             title = None
             if not conversation_id:
-                conv = store.create_conversation(text, config.MODEL_ID)
+                conv = store.create_conversation(text, model["id"])
                 conversation_id, title = conv["conversation_id"], conv["title"]
             store.add_exchange(
-                conversation_id, text, reply, config.MODEL_ID,
-                usage.get("inputTokens", 0), usage.get("outputTokens", 0),
+                conversation_id, text, reply, model["id"], input_tokens, output_tokens, cost,
             )
-            store.touch_conversation(conversation_id, config.MODEL_ID)
+            conversation_total = store.touch_conversation(conversation_id, model["id"], cost)
+            month_total = store.add_monthly_usage(cost)
         except (BotoCoreError, ClientError) as e:
             message, _ = aws_error_message(e, "DynamoDB")
             yield ndjson({"type": "error", "error": "回答は届きましたが、保存に失敗しました。" + message})
@@ -260,7 +304,8 @@ def chat():
 
         yield ndjson({
             "type": "done", "conversation_id": conversation_id, "title": title,
-            "reply_html": to_html(reply), "usage": usage,
+            "reply_html": to_html(reply), "usage": usage, "model_name": model["name"],
+            "cost_jpy": jpy(cost), "conversation_jpy": jpy(conversation_total), "month_jpy": jpy(month_total),
         })
 
     return Response(

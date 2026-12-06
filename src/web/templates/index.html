@@ -23,6 +23,18 @@
       background: #fff; cursor: pointer; font-size: 14px;
     }
     #menu { display: none; }
+    #model {
+      margin-left: 10px; padding: 5px 8px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; font-size: 14px; font-family: inherit;
+    }
+    #modelinfo { font-size: 12px; color: #78716c; margin-left: 8px; }
+    #usagebar {
+      padding: 6px 16px; font-size: 12px; color: #57534e; background: #fafaf9;
+      border-bottom: 1px solid #e7e5e4; display: flex; flex-wrap: wrap; gap: 4px 16px;
+    }
+    #usagebar .warn { color: #c2410c; font-weight: 600; }
+    #usagebar .over { color: #b91c1c; font-weight: 600; }
+    .meta { font-size: 12px; color: #a8a29e; margin: -10px 0 16px 4px; }
     .app { flex: 1; display: flex; min-height: 0; }
 
     /* 左の会話一覧 */
@@ -99,7 +111,7 @@
     /* スマホなど幅が狭い画面：会話一覧は「☰」で開く */
     @media (max-width: 760px) {
       #menu { display: inline-block; }
-      #user, header .model { display: none; }
+      #user, header .model, #modelinfo { display: none; }
       aside {
         position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; width: 80%; max-width: 300px;
         transform: translateX(-100%); transition: transform .2s; box-shadow: 2px 0 12px rgba(0,0,0,.15);
@@ -113,13 +125,21 @@
   <header>
     <div>
       <button id="menu" type="button" aria-label="会話一覧">☰</button>
-      <h1>NAI</h1><span class="model">{{ model_name }}</span>
+      <h1>NAI</h1>
+      <select id="model" title="使うモデル"></select>
+      <span id="modelinfo"></span>
     </div>
     <div>
       {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
       <button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
     </div>
   </header>
+
+  <div id="usagebar">
+    <span id="u-month">今月の使用料：読み込み中…</span>
+    <span id="u-bill"></span>
+    <span id="u-conv"></span>
+  </div>
 
   <div class="app">
     <aside>
@@ -139,7 +159,72 @@
   </div>
 
   <script>
+    const MODELS = {{ models|tojson }};
+    const DEFAULT_MODEL = {{ default_model_id|tojson }};
     let currentId = null;   // 今開いている会話の ID（新しい会話なら null）
+    let convTotal = 0;      // 今開いている会話の使用料（円）
+    const modelSel = document.getElementById("model");
+    const modelInfo = document.getElementById("modelinfo");
+
+    // ---- モデルの選択 ----
+    function stars(n) { return "★".repeat(n) + "☆".repeat(5 - n); }
+    for (const m of MODELS) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.name;
+      modelSel.appendChild(opt);
+    }
+    function showModelInfo() {
+      const m = MODELS.find((x) => x.id === modelSel.value);
+      if (!m) { modelInfo.textContent = ""; return; }
+      modelInfo.textContent = "賢さ " + stars(m.intelligence) + "　速さ " + stars(m.speed)
+        + "　出力1,000字 約" + m.jpy_per_1000_chars + "円　得意：" + m.strengths;
+    }
+    function setModel(id) {
+      modelSel.value = MODELS.some((x) => x.id === id) ? id : DEFAULT_MODEL;
+      showModelInfo();
+    }
+    modelSel.addEventListener("change", showModelInfo);
+    setModel(DEFAULT_MODEL);
+
+    // ---- 使用料の表示 ----
+    function yen(v) {
+      if (v < 1) return v.toFixed(2);
+      return Math.round(v).toLocaleString("ja-JP");
+    }
+    function showMonth(monthJpy, budgetJpy) {
+      const el = document.getElementById("u-month");
+      const rate = monthJpy / budgetJpy;
+      el.className = rate >= 1 ? "over" : rate >= 0.8 ? "warn" : "";
+      el.textContent = "今月 約" + yen(monthJpy) + "円 / 予算 " + budgetJpy.toLocaleString("ja-JP")
+        + "円（Bedrock分の概算）";
+      el.dataset.budget = budgetJpy;
+    }
+    function showConvTotal() {
+      document.getElementById("u-conv").textContent = currentId ? "この会話 約" + yen(convTotal) + "円" : "";
+    }
+    async function loadUsage() {
+      try {
+        const u = await api("GET", "/api/usage");
+        showMonth(u.month_jpy, u.budget_jpy);
+        const bill = document.getElementById("u-bill");
+        if (u.aws_bill_jpy !== null) {
+          const t = u.aws_bill_updated_at ? u.aws_bill_updated_at.slice(5, 16).replace("-", "/").replace("T", " ") : "";
+          bill.textContent = "AWS 請求額 " + u.aws_bill_jpy.toLocaleString("ja-JP") + "円（" + t + " 時点）";
+        } else {
+          bill.textContent = "AWS 請求額：まだ取得していません";
+        }
+      } catch (err) {
+        document.getElementById("u-month").textContent = "使用料を読み込めませんでした";
+      }
+    }
+    // 回答の下に「約0.85円 · モデル名」を小さく表示する
+    function addMeta(row, costJpy, modelName) {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "約" + yen(costJpy) + "円" + (modelName ? " · " + modelName : "");
+      row.after(meta);
+    }
     const list = document.getElementById("list");
     const log = document.getElementById("log");
     const input = document.getElementById("input");
@@ -245,12 +330,19 @@
       try {
         const data = await api("GET", "/api/conversations/" + id);
         list.innerHTML = "";
-        for (const m of data.messages) addBubble(m.role, m.text, m.html);
+        for (const m of data.messages) {
+          const row = addBubble(m.role, m.text, m.html);
+          if (m.role === "assistant" && m.cost_jpy !== undefined) addMeta(row, m.cost_jpy, m.model_name);
+        }
         if (data.messages.length === 0) showEmpty();
+        setModel(data.model_id);
+        convTotal = data.total_jpy || 0;
+        showConvTotal();
       } catch (err) {
         list.innerHTML = "";
         addBubble("error", err.message);
         currentId = null;
+        showConvTotal();
       }
       markActive();
       input.focus();
@@ -265,6 +357,9 @@
     function newConv() {
       document.body.classList.remove("side-open");
       currentId = null;
+      convTotal = 0;
+      showConvTotal();
+      setModel(DEFAULT_MODEL);
       showEmpty();
       markActive();
       input.focus();
@@ -304,7 +399,7 @@
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ conversation_id: currentId, text: text }),
+          body: JSON.stringify({ conversation_id: currentId, text: text, model_id: modelSel.value }),
         });
         // 回答が始まる前のエラー（ログイン切れ、入力の誤りなど）
         if (!res.ok || !res.body) {
@@ -347,6 +442,11 @@
         bubble.classList.add("md");
         bubble.innerHTML = done.reply_html;
         if (!currentId) currentId = done.conversation_id;  // 新しい会話が保存された
+        addMeta(answer, done.cost_jpy, done.model_name);
+        convTotal = done.conversation_jpy;
+        showConvTotal();
+        const budget = Number(document.getElementById("u-month").dataset.budget || 0);
+        if (budget) showMonth(done.month_jpy, budget);
         await loadList();
       } catch (err) {
         thinking.remove();
@@ -383,6 +483,7 @@
 
     showEmpty();
     loadList();
+    loadUsage();
     input.focus();
   </script>
 </body>

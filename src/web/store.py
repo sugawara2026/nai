@@ -1,8 +1,11 @@
 """NAI v3: 会話の保存（DynamoDB）
 
 テーブル:
-  nai-conversations : 会話1つにつき1行（タイトル、モデル、作成・更新日時）
+  nai-conversations : 会話1つにつき1行（タイトル、モデル、作成・更新日時、会話の使用料）
   nai-messages      : 発言1つにつき1行（会話ID＋番号で並ぶ）
+  nai-usage         : 月ごとに1行（その月の Bedrock の使用料、AWS の請求額）
+
+使用料は「100万分の1ドル」単位の整数（micro USD）で保存する。
 """
 import os
 import time
@@ -18,15 +21,25 @@ JST = timezone(timedelta(hours=9))
 
 CONVERSATIONS_TABLE = os.environ.get("NAI_CONVERSATIONS_TABLE", "nai-conversations")
 MESSAGES_TABLE = os.environ.get("NAI_MESSAGES_TABLE", "nai-messages")
+USAGE_TABLE = os.environ.get("NAI_USAGE_TABLE", "nai-usage")
 
 _db = None
 
 
-def _tables():
+def _resource():
     global _db
     if _db is None:
         _db = boto3.resource("dynamodb", region_name=config.REGION)
-    return _db.Table(CONVERSATIONS_TABLE), _db.Table(MESSAGES_TABLE)
+    return _db
+
+
+def _tables():
+    db = _resource()
+    return db.Table(CONVERSATIONS_TABLE), db.Table(MESSAGES_TABLE)
+
+
+def this_month():
+    return datetime.now(JST).strftime("%Y-%m")
 
 
 def _now():
@@ -88,7 +101,7 @@ def get_messages(conversation_id):
     return items
 
 
-def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, output_tokens=0):
+def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, output_tokens=0, cost_micro=0):
     """あなたの発言と AI の回答を、続けて2行保存する"""
     _, messages = _tables()
     now = _now()
@@ -103,18 +116,44 @@ def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, ou
             "conversation_id": conversation_id, "seq": base + 1, "role": "assistant",
             "text": reply, "model_id": model_id,
             "input_tokens": int(input_tokens), "output_tokens": int(output_tokens),
+            "cost_micro_usd": int(cost_micro),
             "created_at": now,
         })
 
 
-def touch_conversation(conversation_id, model_id):
-    """会話の更新日時と、最後に使ったモデルを記録する"""
+def touch_conversation(conversation_id, model_id, cost_micro=0):
+    """会話の更新日時・最後に使ったモデルを記録し、会話の使用料に足す。足したあとの合計を返す"""
     conversations, _ = _tables()
-    conversations.update_item(
+    res = conversations.update_item(
         Key={"conversation_id": conversation_id},
-        UpdateExpression="SET updated_at = :u, model_id = :m",
-        ExpressionAttributeValues={":u": _now(), ":m": model_id},
+        UpdateExpression="SET updated_at = :u, model_id = :m ADD cost_micro_usd :c",
+        ExpressionAttributeValues={":u": _now(), ":m": model_id, ":c": int(cost_micro)},
+        ReturnValues="UPDATED_NEW",
     )
+    return int(res.get("Attributes", {}).get("cost_micro_usd", 0))
+
+
+def add_monthly_usage(cost_micro):
+    """今月の Bedrock の使用料に足す。足したあとの合計を返す"""
+    usage = _resource().Table(USAGE_TABLE)
+    res = usage.update_item(
+        Key={"month": this_month()},
+        UpdateExpression="ADD bedrock_micro_usd :c",
+        ExpressionAttributeValues={":c": int(cost_micro)},
+        ReturnValues="UPDATED_NEW",
+    )
+    return int(res.get("Attributes", {}).get("bedrock_micro_usd", 0))
+
+
+def get_monthly_usage():
+    """今月の使用料と、AWS の請求額（1日1回取得したもの）"""
+    usage = _resource().Table(USAGE_TABLE)
+    item = usage.get_item(Key={"month": this_month()}).get("Item", {})
+    return {
+        "bedrock_micro_usd": int(item.get("bedrock_micro_usd", 0)),
+        "aws_bill_usd": item.get("aws_bill_usd"),
+        "aws_bill_updated_at": item.get("aws_bill_updated_at"),
+    }
 
 
 def rename_conversation(conversation_id, title):
