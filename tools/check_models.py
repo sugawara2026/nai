@@ -1,4 +1,4 @@
-"""このアカウントで使える Claude のモデルを調べるプログラム
+"""このアカウントで使えるモデル（Claude・Qwen）を調べるプログラム
 
 使い方（nai フォルダで）:
     .venv\\Scripts\\python tools\\check_models.py
@@ -21,6 +21,9 @@ CANDIDATES = [
     "global.anthropic.claude-sonnet-4-6",
     "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
     "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
+    # v13 AIデジタル部の下書き・テスト担当
+    "qwen.qwen3-coder-480b-a35b-v1:0",
+    "qwen.qwen3-coder-30b-a3b-v1:0",
 ]
 
 

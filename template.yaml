@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v11 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, household budget, outings and shopping, model switching and usage display
+Description: NAI v13 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, household budget, outings and shopping, AI digital department, model switching and usage display
 
 Globals:
   Function:
@@ -52,6 +52,7 @@ Resources:
                 - bedrock:InvokeModelWithResponseStream
               Resource:
                 - arn:aws:bedrock:*::foundation-model/anthropic.*
+                - arn:aws:bedrock:*::foundation-model/qwen.*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
         # 設定値（/nai/ で始まるもの）を読む権限
         - SSMParameterReadPolicy:
@@ -114,6 +115,7 @@ Resources:
                 - bedrock:InvokeModel
               Resource:
                 - arn:aws:bedrock:*::foundation-model/anthropic.*
+                - arn:aws:bedrock:*::foundation-model/qwen.*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
       Events:
         Every15Minutes:

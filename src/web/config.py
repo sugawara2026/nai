@@ -35,6 +35,28 @@ MODELS = [
         "output_usd": 5.50,
         "strengths": "要約、ちょっとした質問、翻訳、画像",
     },
+    # Qwen（v13 AIデジタル部の下書き・テスト担当）。画像やファイルの添付は文字にして渡す（text_only）
+    # 料金は米国リージョンの公開価格を目安にした概算。東京の正確な値は AWS の料金ページで確認する
+    {
+        "id": "qwen.qwen3-coder-480b-a35b-v1:0",
+        "name": "Qwen3 Coder 480B",
+        "intelligence": 3,
+        "speed": 4,
+        "input_usd": 0.45,
+        "output_usd": 1.80,
+        "strengths": "プログラムの下書き（安い）",
+        "text_only": True,
+    },
+    {
+        "id": "qwen.qwen3-coder-30b-a3b-v1:0",
+        "name": "Qwen3 Coder 30B",
+        "intelligence": 2,
+        "speed": 5,
+        "input_usd": 0.15,
+        "output_usd": 0.60,
+        "strengths": "テスト、簡単なプログラム（とても安い）",
+        "text_only": True,
+    },
 ]
 
 # 新しい会話で最初に選ばれているモデル

@@ -171,6 +171,27 @@
     #btripform input[type=text] { width: auto; flex: 1; min-width: 100px; }
     #btripform button { padding: 5px 10px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
     .credit { max-width: 760px; margin: 6px auto 0; font-size: 10px; color: #a8a29e; text-align: right; }
+    /* AIデジタル部 */
+    #ddlg { width: min(980px, 96vw); }
+    #dready { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 12px;
+      font-size: 13px; display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+    #dready button { padding: 6px 12px; border-radius: 8px; border: none; background: #1d4ed8; color: #fff; cursor: pointer; }
+    #dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px;
+      max-height: 68vh; overflow-y: auto; padding: 2px; }
+    .mcard { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px; display: flex; flex-direction: column;
+      gap: 4px; background: #fff; }
+    .mcard .top { display: flex; gap: 8px; align-items: center; }
+    .mcard svg { width: 64px; height: 64px; flex-shrink: 0; }
+    .mcard .nm { font-weight: bold; font-size: 15px; }
+    .mcard .kn { font-size: 11px; color: #a8a29e; }
+    .mcard .rl { font-size: 12px; color: #1d4ed8; }
+    .mcard .md { font-size: 11px; color: #78716c; }
+    .mcard .say { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 4px 8px; align-self: flex-start; }
+    .mcard .ps { font-size: 12px; color: #57534e; line-height: 1.5; flex: 1; }
+    .mcard .bt { display: flex; gap: 6px; }
+    .mcard .bt button { flex: 1; padding: 5px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; font-size: 12px; }
+    .mcard .bt button.primary { background: #1d4ed8; color: #fff; border: none; }
+    .mcard .bt button:disabled { opacity: .4; cursor: default; }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
       flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
@@ -281,6 +302,7 @@
       <span id="modelinfo"></span>
     </div>
     <div>
+      <button type="button" id="deptbtn" title="AIデジタル部">🏢</button>
       <button type="button" id="hhbtn" title="家計簿">💰</button>
       <button type="button" id="butlerbtn" title="バトラー設定（天気・電車・ニュース・毎朝のお知らせ）">🎩</button>
       {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
@@ -455,6 +477,43 @@
       <button type="button" id="hcsv" style="margin-right:auto">CSV で保存</button>
       <button type="button" class="primary" id="hclose">閉じる</button>
     </div>
+  </dialog>
+
+  <dialog id="ddlg">
+    <div class="hhead">
+      <h2>🏢 AIデジタル部</h2>
+      <span class="hint2">部長：あなた</span>
+    </div>
+    <div id="dready" hidden>
+      <span style="flex:1">部員はまだ配属されていません。配属すると、部員一人ひとりとチャットで話せるようになります。</span>
+      <button type="button" id="dsetup">部員を配属する</button>
+    </div>
+    <div id="dgrid"></div>
+    <p class="hint2">依頼フォーム・案件の管理・会議・自動デプロイは、これから順に追加します（D2〜D6）。</p>
+    <div class="dlg-buttons">
+      <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="mdlg">
+    <form method="dialog" id="mform">
+      <h2 id="mtitle">部員の設定</h2>
+      <label for="mname">名前</label>
+      <input type="text" id="mname" maxlength="20" required>
+      <label for="mkana">読み（ひらがな）</label>
+      <input type="text" id="mkana" maxlength="30" required>
+      <label for="mcatch">口ぐせ</label>
+      <input type="text" id="mcatch" maxlength="50" required>
+      <label for="mpers">性格</label>
+      <textarea id="mpers" maxlength="300" style="height:90px" required></textarea>
+      <label for="mmodel">使うモデル</label>
+      <select id="mmodel"></select>
+      <p class="hint2">役割（担当）は変えられません。</p>
+      <div class="dlg-buttons">
+        <button type="button" id="mcancel" style="margin-left:auto">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="hsdlg">
@@ -1069,6 +1128,147 @@
       } catch (err) { alert(err.message); }
       e.target.disabled = false;
       e.target.textContent = "今すぐお知らせを作る";
+    });
+
+    // ---- AIデジタル部 ----
+    const ddlg = document.getElementById("ddlg");
+    const mdlg = document.getElementById("mdlg");
+    let deptMembers = [];
+    let editingMember = null;
+
+    // 部員のアイコン（イラスト風の似顔絵を、絵柄の設定から SVG で描く）
+    function avatarSvg(look) {
+      const L = look || {};
+      const hair = L.hair_color || "#333", skin = L.skin || "#f2c9a0";
+      const back = {
+        long: `<path d="M24 44 Q24 18 50 18 Q76 18 76 44 L79 80 L21 80 Z" fill="${hair}"/>`,
+        twin: `<circle cx="20" cy="54" r="10" fill="${hair}"/><circle cx="80" cy="54" r="10" fill="${hair}"/>`,
+        ponytail: `<ellipse cx="78" cy="40" rx="9" ry="16" fill="${hair}" transform="rotate(25 78 40)"/>`,
+        bun: `<circle cx="50" cy="15" r="10" fill="${hair}"/>`,
+        bob: `<path d="M23 56 Q20 18 50 18 Q80 18 77 56 Z" fill="${hair}"/>`,
+      }[L.hair] || "";
+      const bangs = `M27 44 Q26 20 50 20 Q74 20 73 44 Q70 32 62 30 Q50 36 38 30 Q30 32 27 44Z`;
+      const front = {
+        short: `M27 42 Q26 20 50 20 Q74 20 73 42 Q66 30 50 30 Q34 30 27 42 Z`,
+        side: `M27 44 Q26 20 52 20 Q76 22 73 40 Q60 26 40 34 Q32 38 27 44Z`,
+        long: bangs, ponytail: bangs, twin: bangs,
+        bob: `M27 46 Q26 20 50 20 Q74 20 73 46 Q68 30 50 30 Q32 30 27 46Z`,
+        buzz: `M28 40 Q28 22 50 22 Q72 22 72 40 Q64 32 50 32 Q36 32 28 40Z`,
+        bun: `M27 42 Q26 22 50 22 Q74 22 73 42 Q66 31 50 31 Q34 31 27 42 Z`,
+        spiky: `M27 42 L29 24 L37 29 L43 15 L50 27 L58 14 L63 27 L72 21 L73 42 Q62 32 50 32 Q38 32 27 42Z`,
+      }[L.hair] || bangs;
+      const items = {
+        glasses: `<g fill="none" stroke="#1f2937" stroke-width="1.6"><circle cx="41" cy="48" r="6"/><circle cx="59" cy="48" r="6"/><path d="M47 48 L53 48"/></g>`,
+        headphones: `<path d="M24 46 Q24 13 50 13 Q76 13 76 46" fill="none" stroke="#111827" stroke-width="4"/><rect x="18" y="41" width="9" height="15" rx="3" fill="#ef4444"/><rect x="73" y="41" width="9" height="15" rx="3" fill="#ef4444"/>`,
+        cap: `<path d="M26 33 Q27 13 50 13 Q73 13 74 33 Z" fill="#ef4444"/><path d="M50 30 L84 31 Q83 36 66 35 L50 34Z" fill="#b91c1c"/>`,
+        helmet: `<path d="M24 36 Q24 11 50 11 Q76 11 76 36 Z" fill="#facc15"/><rect x="21" y="33" width="58" height="5" rx="2" fill="#eab308"/>`,
+        towel: `<rect x="26" y="27" width="48" height="6" rx="3" fill="#fff" stroke="#cbd5e1"/>`,
+        tie: `<path d="M44 74 L50 80 L56 74 Z" fill="#fff"/><path d="M48 79 L52 79 L54 93 L50 98 L46 93 Z" fill="#dc2626"/>`,
+      };
+      return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img">
+        <defs><clipPath id="cc"><circle cx="50" cy="50" r="50"/></clipPath></defs>
+        <g clip-path="url(#cc)">
+          <circle cx="50" cy="50" r="50" fill="${L.bg || "#e5e7eb"}"/>
+          ${back}
+          <path d="M16 102 Q18 76 50 74 Q82 76 84 102 Z" fill="#64748b"/>
+          <rect x="44" y="62" width="12" height="13" fill="${skin}"/>
+          <ellipse cx="50" cy="47" rx="22" ry="24" fill="${skin}"/>
+          <path d="${front}" fill="${hair}"/>
+          <circle cx="41" cy="49" r="3" fill="#1f2937"/><circle cx="59" cy="49" r="3" fill="#1f2937"/>
+          <circle cx="42" cy="48" r="1" fill="#fff"/><circle cx="60" cy="48" r="1" fill="#fff"/>
+          <ellipse cx="35" cy="57" rx="4" ry="2" fill="#f9a8d4" opacity=".6"/>
+          <ellipse cx="65" cy="57" rx="4" ry="2" fill="#f9a8d4" opacity=".6"/>
+          <path d="M45 59 Q50 63 55 59" stroke="#7c2d12" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+          ${items[L.item] || ""}
+        </g>
+        <circle cx="83" cy="83" r="11" fill="#fff" stroke="#e7e5e4"/>
+        <text x="83" y="88" font-size="13" text-anchor="middle">${L.badge || ""}</text>
+      </svg>`;
+    }
+    function renderDept(data) {
+      deptMembers = data.members;
+      document.getElementById("dready").hidden = data.ready;
+      const grid = document.getElementById("dgrid");
+      grid.innerHTML = "";
+      for (const m of deptMembers) {
+        const card = document.createElement("div");
+        card.className = "mcard";
+        card.innerHTML = '<div class="top">' + avatarSvg(m.look)
+          + '<div><div class="nm"></div><div class="kn"></div><div class="rl"></div><div class="md"></div></div></div>'
+          + '<div class="say"></div><div class="ps"></div><div class="bt"></div>';
+        card.querySelector(".nm").textContent = m.name;
+        card.querySelector(".kn").textContent = m.kana;
+        card.querySelector(".rl").textContent = m.role;
+        card.querySelector(".md").textContent = m.model_name;
+        card.querySelector(".say").textContent = "「" + m.catchphrase + "」";
+        card.querySelector(".ps").textContent = m.personality;
+        const talk = document.createElement("button");
+        talk.type = "button"; talk.className = "primary"; talk.textContent = "💬 話す";
+        talk.disabled = !m.agent_id;
+        talk.title = m.agent_id ? m.name + "と新しい会話を始める" : "先に「部員を配属する」を押してください";
+        talk.addEventListener("click", async () => {
+          await loadAgents();
+          newConv();
+          setAgent(m.agent_id);
+          ddlg.close();
+          document.getElementById("input").focus();
+        });
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎ 設定";
+        ed.addEventListener("click", () => openMember(m));
+        card.querySelector(".bt").append(talk, ed);
+        grid.appendChild(card);
+      }
+    }
+    function openMember(m) {
+      editingMember = m;
+      document.getElementById("mtitle").textContent = m.role + "：" + m.name;
+      document.getElementById("mname").value = m.name;
+      document.getElementById("mkana").value = m.kana;
+      document.getElementById("mcatch").value = m.catchphrase;
+      document.getElementById("mpers").value = m.personality;
+      const sel = document.getElementById("mmodel");
+      sel.innerHTML = "";
+      for (const x of MODELS) {
+        const o = document.createElement("option");
+        o.value = x.id; o.textContent = x.name + "（" + x.strengths + "）";
+        sel.appendChild(o);
+      }
+      sel.value = m.model_id;
+      mdlg.showModal();
+    }
+    document.getElementById("deptbtn").addEventListener("click", async () => {
+      try {
+        renderDept(await api("GET", "/api/dept"));
+        ddlg.showModal();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("dclose").addEventListener("click", () => ddlg.close());
+    document.getElementById("dsetup").addEventListener("click", async (e) => {
+      e.target.disabled = true; e.target.textContent = "配属しています…";
+      try {
+        const r = await api("POST", "/api/dept/setup");
+        renderDept(r);
+        await loadAgents();
+        alert(r.created + "人の部員を配属しました。「💬 話す」で話しかけてみてください。");
+      } catch (err) { alert(err.message); }
+      e.target.disabled = false; e.target.textContent = "部員を配属する";
+    });
+    document.getElementById("mcancel").addEventListener("click", () => mdlg.close());
+    document.getElementById("mform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api("PUT", "/api/dept/members/" + editingMember.id, {
+          name: document.getElementById("mname").value,
+          kana: document.getElementById("mkana").value,
+          catchphrase: document.getElementById("mcatch").value,
+          personality: document.getElementById("mpers").value,
+          model_id: document.getElementById("mmodel").value,
+        });
+        mdlg.close();
+        renderDept(await api("GET", "/api/dept"));
+        await loadAgents();
+      } catch (err) { alert(err.message); }
     });
 
     // ---- 家計簿 ----

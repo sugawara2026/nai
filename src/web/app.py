@@ -21,6 +21,7 @@ from flask import (
 import agents
 import butler
 import config
+import dept
 import files
 import household
 import outing
@@ -100,12 +101,13 @@ MAX_DOCUMENTS_PER_REQUEST = 5
 MAX_IMAGES_PER_REQUEST = 20
 
 
-def build_messages(past, text, attached, project_files):
+def build_messages(past, text, attached, project_files, text_only=False):
     """Claude に送る会話を組み立てる
 
     - これまでの発言（新しい方から最大 MAX_MESSAGES 件）。前に添付したファイルも、もう一度渡す
     - 今回の発言。プロジェクトの参考ファイルと、今回の添付ファイルを、文章の前に付ける
     - ファイルの数が上限を超えたら、古い発言のファイルから省略する
+    - text_only のモデル（Qwen など）には、文書は文字にして渡し、画像は渡さない
     """
     items = past[-config.MAX_MESSAGES:]
     while items and items[0]["role"] != "user":
@@ -142,11 +144,20 @@ def build_messages(past, text, attached, project_files):
     for i, (role, file_items, body) in enumerate(plan):
         blocks, skipped = [], []
         for f in file_items:
-            if (i, f["file_id"]) in keep:
+            if (i, f["file_id"]) not in keep:
+                skipped.append(f["name"])
+            elif text_only:
+                if files.ALLOWED[f["ext"]][0] == "image":
+                    body += f"\n\n（画像「{f['name']}」は、このモデルでは見られません）"
+                    continue
+                try:
+                    content = files.extract_text(f)[:20000]
+                    blocks.append({"text": f"【添付ファイル：{f['name']}】\n{content}"})
+                except ValueError as e:
+                    body += f"\n\n（ファイル「{f['name']}」は、このモデルでは読めません：{e}）"
+            else:
                 number += 1
                 blocks.append(files.content_block(f, number))
-            else:
-                skipped.append(f["name"])
         if skipped:
             body += "\n\n（ファイル「" + "」「".join(skipped) + "」は、数の上限のため省略しました）"
         blocks.append({"text": body})
@@ -668,6 +679,47 @@ def butler_briefing():
     return jsonify(text=text, emailed=emailed, cost_jpy=jpy(cost))
 
 
+# ---- AIデジタル部（v13） ----
+
+@app.get("/api/dept")
+@login_required
+def dept_get():
+    """部員の名簿"""
+    try:
+        members = dept.get_members()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(members=[dept.public(m) for m in members],
+                   ready=all(m.get("agent_id") for m in members))
+
+
+@app.post("/api/dept/setup")
+@login_required
+def dept_setup():
+    """部員のエージェントを作る（まだの人だけ）"""
+    try:
+        created = dept.setup()
+        members = dept.get_members()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(created=created, members=[dept.public(m) for m in members], ready=True)
+
+
+@app.put("/api/dept/members/<member_id>")
+@login_required
+def dept_member_update(member_id):
+    """部員の名前・性格・口ぐせ・モデルを直す"""
+    try:
+        m = dept.update_member(member_id, request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    if not m:
+        return jsonify(error="その部員は見つかりません。"), 404
+    return jsonify(member=dept.public(m))
+
+
 # ---- 出張の予定（v11） ----
 
 @app.post("/api/trips")
@@ -999,7 +1051,7 @@ def chat():
             return aws_error(e, "DynamoDB")
 
     def generate():
-        nonlocal conversation_id, agent, agent_id
+        nonlocal conversation_id, agent, agent_id, messages
         parts, tools_used = [], []
         input_tokens = output_tokens = 0
         route_cost = 0
@@ -1027,6 +1079,14 @@ def chat():
             message, _ = aws_error_message(e, "DynamoDB")
             yield ndjson({"type": "error", "error": message})
             return
+
+        if model.get("text_only") and (attached or project_files or any(m.get("file_ids") for m in past)):
+            try:  # 画像やファイルを直接読めないモデルには、文字にして渡し直す
+                messages = build_messages(past, text, attached, project_files, text_only=True)
+            except (BotoCoreError, ClientError) as e:
+                message, _ = aws_error_message(e, "S3")
+                yield ndjson({"type": "error", "error": message})
+                return
 
         try:
             for round_no in range(MAX_TOOL_ROUNDS + 1):

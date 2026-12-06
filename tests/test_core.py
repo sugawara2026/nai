@@ -129,3 +129,35 @@ def test_healthz_and_index():
     assert client.get("/healthz").data == b"ok"
     page = client.get("/")
     assert page.status_code == 200 and "NAI" in page.get_data(as_text=True)
+
+
+# ---- AIデジタル部 ----
+
+def test_dept_members_are_complete():
+    import dept
+    assert len(dept.DEFAULT_MEMBERS) == 11
+    assert len({m["id"] for m in dept.DEFAULT_MEMBERS}) == 11
+    for m in dept.DEFAULT_MEMBERS:
+        assert config.find_model(m["model_id"]), m["model_id"]
+        assert m["role"] in dept.ROLE_DUTIES
+        assert len(dept.AGENT_PREFIX + m["name"]) <= 30
+        for key in m["tools"]:
+            assert key in tools.TOOLBOX_KEYS
+
+
+def test_dept_merge_keeps_edits_and_adds_new_members():
+    import dept
+    merged = dept._merge_defaults([{"id": "m01", "name": "変更後", "agent_id": "a1"}])
+    assert merged[0]["name"] == "変更後" and merged[0]["agent_id"] == "a1"
+    assert merged[0]["look"]["badge"] == "👑"
+    assert len(merged) == 11
+
+
+def test_text_only_models_get_files_as_text(monkeypatch):
+    import app as nai_app
+    item = {"file_id": "f1", "name": "memo.txt", "ext": "txt"}
+    monkeypatch.setattr(nai_app.files, "extract_text", lambda f: "中身のテキスト")
+    msgs = nai_app.build_messages([], "要約して", [item], [], text_only=True)
+    blocks = msgs[-1]["content"]
+    assert all("document" not in b and "image" not in b for b in blocks)
+    assert "中身のテキスト" in blocks[0]["text"]
