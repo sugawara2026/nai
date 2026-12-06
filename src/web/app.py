@@ -19,6 +19,7 @@ from flask import (
 )
 
 import agents
+import butler
 import config
 import files
 import projects
@@ -561,6 +562,90 @@ def project_delete(project_id):
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
     return jsonify(ok=True)
+
+
+BUTLER_AGENT = {
+    "name": "バトラー",
+    "description": "天気・電車の遅れ・ニュースなど、毎日の暮らしの情報を調べて教えてくれる執事",
+    "instructions": "あなたは主人に仕える、有能で礼儀正しい執事です。丁寧語で、結論を先に、簡潔にお答えします。"
+                    "天気・電車・ニュースなど、今の情報は必ず道具で確かめてからお答えください。",
+    "tools": ["datetime", "calc", "weather", "news", "train"],
+}
+
+
+@app.get("/api/butler")
+@login_required
+def butler_get():
+    """バトラーの設定と、最後のお知らせ"""
+    try:
+        settings = butler.get_settings()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    settings["odpt_ready"] = butler.odpt_ready()
+    settings["email_ready"] = bool(butler.TOPIC_ARN)
+    return jsonify(settings)
+
+
+@app.get("/api/butler/areas")
+@login_required
+def butler_areas():
+    """天気予報の地域の一覧（気象庁）"""
+    try:
+        return jsonify(areas=butler.areas())
+    except Exception as e:
+        return jsonify(error=f"気象庁の地域一覧を取得できませんでした（{e}）"), 502
+
+
+@app.put("/api/butler")
+@login_required
+def butler_save():
+    """バトラーの設定を保存する。バトラーのエージェントがまだなければ作る"""
+    data = request.get_json(silent=True) or {}
+    split = lambda v: [x.strip() for x in re.split(r"[,、，\n]", v or "") if x.strip()]  # noqa: E731
+    lines, keywords = split(data.get("lines")), split(data.get("keywords"))
+    notify_time = str(data.get("notify_time") or "06:30")
+    if len(lines) > 10 or any(len(x) > 30 for x in lines):
+        return jsonify(error="路線は10個まで、1つ30文字までです。"), 400
+    if len(keywords) > 5 or any(len(x) > 30 for x in keywords):
+        return jsonify(error="ニュースのキーワードは5個まで、1つ30文字までです。"), 400
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", notify_time):
+        return jsonify(error="お知らせの時刻は 06:30 のような形で入力してください。"), 400
+    try:
+        area = next((a for a in butler.areas() if a["code"] == data.get("area_code")), None)
+    except Exception as e:
+        return jsonify(error=f"気象庁の地域一覧を取得できませんでした（{e}）"), 502
+    if not area:
+        return jsonify(error="地域を選んでください。"), 400
+    try:
+        butler.save_settings({
+            "area_code": area["code"], "area_name": area["name"], "lines": lines, "keywords": keywords,
+            "notify_time": notify_time, "notify_enabled": bool(data.get("notify_enabled")),
+        })
+        created = False
+        if not any(a["name"] == BUTLER_AGENT["name"] for a in agents.list_all()):
+            agents.create(
+                BUTLER_AGENT["name"], BUTLER_AGENT["description"], BUTLER_AGENT["instructions"],
+                config.DEFAULT_MODEL_ID, BUTLER_AGENT["tools"],
+            )
+            created = True
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(ok=True, agent_created=created)
+
+
+@app.post("/api/butler/briefing")
+@login_required
+def butler_briefing():
+    """今すぐお知らせを作る（メールにも送るかは選べる）"""
+    data = request.get_json(silent=True) or {}
+    try:
+        text, cost = butler.compose_briefing(bedrock())
+        butler.save_briefing(text)
+        store.add_monthly_usage(cost)
+        emailed = butler.send_email(text) if data.get("email") else False
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "Bedrock/SNS")
+    return jsonify(text=text, emailed=emailed, cost_jpy=jpy(cost))
 
 
 @app.get("/api/files")

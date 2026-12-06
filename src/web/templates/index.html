@@ -124,6 +124,12 @@
     .dlg-buttons .primary { background: #1d4ed8; color: #fff; border: none; }
     .dlg-buttons .danger { color: #b91c1c; margin-right: auto; }
     .hint2 { font-size: 12px; color: #a8a29e; margin-top: 4px; }
+    #usagebar button { border: none; background: none; color: #1d4ed8; cursor: pointer; font-size: 12px; padding: 0; }
+    #btext { white-space: pre-wrap; line-height: 1.7; font-size: 14px; max-height: 60vh; overflow-y: auto;
+      background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px; padding: 12px; }
+    .status-ok { color: #15803d; } .status-ng { color: #b45309; }
+    .row2 { display: flex; gap: 12px; align-items: center; }
+    .row2 input[type=time] { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
       flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
@@ -234,6 +240,7 @@
       <span id="modelinfo"></span>
     </div>
     <div>
+      <button type="button" id="butlerbtn" title="バトラー設定（天気・電車・ニュース・毎朝のお知らせ）">🎩</button>
       {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
       <button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
     </div>
@@ -244,6 +251,7 @@
     <span id="u-bill"></span>
     <span id="u-conv"></span>
     <span id="u-proj"></span>
+    <button type="button" id="u-brief" hidden>📰 今朝のお知らせ</button>
   </div>
 
   <div class="app">
@@ -342,6 +350,41 @@
         <button type="submit" class="primary">保存</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="bdlg">
+    <form method="dialog" id="bform">
+      <h2>🎩 バトラー設定</h2>
+      <label for="barea">住んでいる地域（天気予報）</label>
+      <select id="barea"></select>
+      <label for="blines">よく使う路線（カンマ区切り。例：山手線, 銀座線）</label>
+      <input type="text" id="blines">
+      <p class="hint2" id="bodpt"></p>
+      <label for="bkw">気になるニュースのキーワード（カンマ区切り、5個まで。例：AWS, 生成AI, 日経平均）</label>
+      <input type="text" id="bkw">
+      <label>毎朝のお知らせ</label>
+      <div class="row2">
+        <label style="margin:0;display:flex;gap:6px;align-items:center;color:#1c1917">
+          <input type="checkbox" id="bon"> 毎朝届ける</label>
+        <input type="time" id="btime" value="06:30">
+      </div>
+      <p class="hint2" id="bmail"></p>
+      <div class="dlg-buttons">
+        <button type="button" id="bnow" style="margin-right:auto">今すぐお知らせを作る</button>
+        <button type="button" id="bcancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="brdlg">
+    <h2>📰 お知らせ</h2>
+    <div id="btext"></div>
+    <p class="hint2" id="binfo"></p>
+    <div class="dlg-buttons">
+      <button type="button" id="bremail" style="margin-right:auto">メールにも送る</button>
+      <button type="button" class="primary" id="brclose">閉じる</button>
+    </div>
   </dialog>
 
   <script>
@@ -788,6 +831,99 @@
       }
     });
 
+    // ---- バトラー ----
+    const bdlg = document.getElementById("bdlg");
+    const brdlg = document.getElementById("brdlg");
+    let lastBriefing = null;
+    function showBriefingButton(b) {
+      lastBriefing = b;
+      document.getElementById("u-brief").hidden = !b;
+    }
+    async function loadButler() {
+      try {
+        const st = await api("GET", "/api/butler");
+        showBriefingButton(st.last_briefing);
+        return st;
+      } catch (err) { return null; }
+    }
+    function openBriefing(b, emailed) {
+      document.getElementById("btext").textContent = b.text;
+      document.getElementById("binfo").textContent = (b.created_at ? b.created_at.replace("T", " ") + " に作成" : "")
+        + (emailed ? "　・　メールにも送りました" : "");
+      brdlg.showModal();
+    }
+    document.getElementById("u-brief").addEventListener("click", () => { if (lastBriefing) openBriefing(lastBriefing); });
+    document.getElementById("brclose").addEventListener("click", () => brdlg.close());
+    document.getElementById("bremail").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try {
+        const r = await api("POST", "/api/butler/briefing", { email: true });
+        showBriefingButton({ text: r.text, created_at: "" });
+        openBriefing({ text: r.text, created_at: "" }, r.emailed);
+        if (!r.emailed) alert("メールの送り先がまだ設定されていません（SNS の登録が必要です）。");
+      } catch (err) { alert(err.message); }
+      e.target.disabled = false;
+    });
+    document.getElementById("butlerbtn").addEventListener("click", async () => {
+      const st = await loadButler();
+      if (!st) { alert("バトラーの設定を読み込めませんでした。"); return; }
+      const sel = document.getElementById("barea");
+      sel.innerHTML = "<option>読み込み中…</option>";
+      document.getElementById("blines").value = st.lines.join(", ");
+      document.getElementById("bkw").value = st.keywords.join(", ");
+      document.getElementById("bon").checked = st.notify_enabled;
+      document.getElementById("btime").value = st.notify_time;
+      const od = document.getElementById("bodpt");
+      od.textContent = st.odpt_ready ? "✓ 電車の運行情報が使えます" : "※ 電車の運行情報は、公共交通オープンデータセンターのキーを登録すると使えます";
+      od.className = "hint2 " + (st.odpt_ready ? "status-ok" : "status-ng");
+      const ml = document.getElementById("bmail");
+      ml.textContent = st.email_ready
+        ? "メールは SNS に登録したアドレスに届きます（登録の確認メールの承認が必要です）"
+        : "※ メールの送り先が未設定です";
+      bdlg.showModal();
+      try {
+        const list = (await api("GET", "/api/butler/areas")).areas;
+        sel.innerHTML = "";
+        for (const a of list) {
+          const o = document.createElement("option");
+          o.value = a.code; o.textContent = a.name;
+          sel.appendChild(o);
+        }
+        sel.value = st.area_code;
+      } catch (err) { sel.innerHTML = "<option>" + err.message + "</option>"; }
+    });
+    document.getElementById("bcancel").addEventListener("click", () => bdlg.close());
+    document.getElementById("bform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api("PUT", "/api/butler", {
+          area_code: document.getElementById("barea").value,
+          lines: document.getElementById("blines").value,
+          keywords: document.getElementById("bkw").value,
+          notify_enabled: document.getElementById("bon").checked,
+          notify_time: document.getElementById("btime").value,
+        });
+        bdlg.close();
+        if (r.agent_created) {
+          await loadAgents();
+          alert("「バトラー」のエージェントを作りました。エージェントの選択から使えます。");
+        }
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("bnow").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = "作っています…（20秒ほど）";
+      try {
+        const r = await api("POST", "/api/butler/briefing", { email: false });
+        bdlg.close();
+        showBriefingButton({ text: r.text, created_at: "" });
+        openBriefing({ text: r.text, created_at: "" });
+        loadUsage();
+      } catch (err) { alert(err.message); }
+      e.target.disabled = false;
+      e.target.textContent = "今すぐお知らせを作る";
+    });
+
     // ---- ファイル ----
     let attachments = [];  // 次の発言に添付するファイル [{id, name}]
     const chips = document.getElementById("chips");
@@ -1229,6 +1365,7 @@
     showEmpty();
     loadAgents().then(() => loadProjects("")).then(loadList);
     loadUsage();
+    loadButler();
     input.focus();
   </script>
 </body>

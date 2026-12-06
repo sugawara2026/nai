@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v7.2 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills and knowledge, model switching and usage display
+Description: NAI v9 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, model switching and usage display
 
 Globals:
   Function:
@@ -39,6 +39,8 @@ Resources:
           NAI_PROJECTS_TABLE: !Ref ProjectsTable
           NAI_AGENTS_TABLE: !Ref AgentsTable
           NAI_SKILLS_TABLE: !Ref SkillsTable
+          NAI_SETTINGS_TABLE: !Ref SettingsTable
+          NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
         # Claude（Bedrock）を呼び出す権限
@@ -68,9 +70,73 @@ Resources:
             TableName: !Ref AgentsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref SkillsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SettingsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt BriefingTopic.TopicName
         # ファイルの保存先（S3）を読み書きする権限
         - S3CrudPolicy:
             BucketName: !Sub "nai-files-${AWS::AccountId}"
+
+  # 毎朝のお知らせ。15分ごとに起動し、設定した時刻になっていれば作って送る
+  BriefingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: nai-briefing
+      CodeUri: .build/web.zip
+      Handler: briefing.lambda_handler
+      MemorySize: 256
+      Timeout: 120
+      Environment:
+        Variables:
+          NAI_SETTINGS_TABLE: !Ref SettingsTable
+          NAI_USAGE_TABLE: !Ref UsageTable
+          NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
+          NAI_ODPT_KEY_PARAM: /nai/odpt-key
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SettingsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsageTable
+        - SSMParameterReadPolicy:
+            ParameterName: nai/*
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt BriefingTopic.TopicName
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/anthropic.*
+                - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
+      Events:
+        Every15Minutes:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0/15 * * * ? *)
+            ScheduleExpressionTimezone: Asia/Tokyo
+
+  # お知らせのメールの送り先（SNS）。メールアドレスの登録はコマンドで行う（公開リポジトリに書かないため）
+  BriefingTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: nai-briefing
+      DisplayName: NAI
+
+  # バトラーなどの設定
+  SettingsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-settings
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: key
+          KeyType: HASH
 
   # 今月の AWS の請求額を、毎朝9時に Cost Explorer から取ってくる
   CostFunction:
@@ -284,6 +350,9 @@ Resources:
       Value: !Ref UserPoolClient
 
 Outputs:
+  BriefingTopicArn:
+    Description: SNS topic for the morning briefing (subscribe your email to this)
+    Value: !Ref BriefingTopic
   AppUrl:
     Description: NAI URL (open in a browser or smartphone)
     Value: !GetAtt WebFunctionUrl.FunctionUrl

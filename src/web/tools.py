@@ -13,6 +13,7 @@ import math
 import operator
 from datetime import datetime, timedelta, timezone
 
+import butler
 import files
 import knowledge
 
@@ -39,6 +40,24 @@ TOOLBOX = [
         "description": "今の日付・時刻・曜日（日本時間）を調べる",
         "tools": ["get_datetime"],
     },
+    {
+        "key": "weather",
+        "label": "天気",
+        "description": "気象庁の天気予報（今日〜あさっての天気、降水確率、気温）を調べる",
+        "tools": ["get_weather"],
+    },
+    {
+        "key": "news",
+        "label": "ニュース",
+        "description": "キーワードで最近のニュースの見出しとリンクを探す（Google ニュース）",
+        "tools": ["search_news"],
+    },
+    {
+        "key": "train",
+        "label": "電車の運行情報",
+        "description": "電車の遅れ・運休の情報を調べる（公共交通オープンデータセンター。キーの登録が必要）",
+        "tools": ["get_train_status"],
+    },
 ]
 TOOLBOX_KEYS = [t["key"] for t in TOOLBOX]
 
@@ -49,6 +68,11 @@ PROMPT_HINTS = {
              "あなたが読めるのは NAI に保存されたファイルだけです（ユーザーのパソコンの中は読めません）。",
     "calc": "金額・割合・合計など、正確さが必要な計算は、暗算せずに必ず calculator を使ってください。",
     "datetime": "「今日」「明日」「今週」「何曜日」など、日付や時刻が関わるときは、必ず get_datetime で確かめてください。",
+    "weather": "天気・気温・傘の要否を聞かれたら、get_weather で気象庁の予報を確かめてください。"
+               "地域の指定がなければ、主人の住む地域（バトラー設定）の予報になります。",
+    "news": "最近の出来事やニュースを聞かれたら、search_news で確かめ、見出しとリンクを添えて答えてください。"
+            "あなたの知識は古い可能性があるので、最新の情報は必ず道具で調べてください。",
+    "train": "電車の遅れや運休を聞かれたら、get_train_status で確かめてください。",
 }
 
 # 画面に「〇〇を使っています」と出すときの名前
@@ -59,6 +83,9 @@ LABELS = {
     "read_file": "ファイル読み込み",
     "calculator": "計算",
     "get_datetime": "日時の取得",
+    "get_weather": "天気",
+    "search_news": "ニュース",
+    "get_train_status": "電車の運行情報",
 }
 
 # AI に見せる道具の説明（Bedrock の toolSpec の形）
@@ -88,6 +115,36 @@ SPECS = {
             "type": "object",
             "properties": {"expression": {"type": "string", "description": "計算する式。例: (1200 * 1.1) + 350"}},
             "required": ["expression"],
+        }},
+    },
+    "get_weather": {
+        "name": "get_weather",
+        "description": "気象庁の天気予報を調べる。今日〜あさっての天気、6時間ごとの降水確率、気温を返す。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"area": {"type": "string", "description": "都道府県名（例：大阪府）。省略すると主人の住む地域"}},
+        }},
+    },
+    "search_news": {
+        "name": "search_news",
+        "description": "キーワードで、ここ2日ほどのニュースの見出し・出どころ・リンクを探す。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"keywords": {
+                "type": "array", "items": {"type": "string"},
+                "description": "探すキーワード（最大5個）。省略するとバトラー設定のキーワード",
+            }},
+        }},
+    },
+    "get_train_status": {
+        "name": "get_train_status",
+        "description": "電車の運行情報（遅れ・運休など）を調べる。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"lines": {
+                "type": "array", "items": {"type": "string"},
+                "description": "路線名（例：山手線、銀座線）。省略するとバトラー設定の路線",
+            }},
         }},
     },
     "get_datetime": {
@@ -169,6 +226,14 @@ def run(name, args, allowed, context=None):
             return read_file(str(args.get("file_id", ""))), True
         if name == "calculator":
             return {"expression": args.get("expression", ""), "result": calculate(str(args.get("expression", "")))}, True
+        if name == "get_weather":
+            return butler.weather(str(args.get("area", ""))), True
+        if name == "search_news":
+            kws = args.get("keywords") or None
+            return butler.news([str(k) for k in kws][:5] if isinstance(kws, list) else None), True
+        if name == "get_train_status":
+            lines = args.get("lines") or None
+            return butler.trains([str(x) for x in lines][:10] if isinstance(lines, list) else None), True
         if name == "get_datetime":
             now = datetime.now(JST)
             return {
