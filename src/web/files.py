@@ -163,9 +163,33 @@ def download_url(item):
     )
 
 
+def read_bytes(item):
+    """ファイルの中身を S3 から読む"""
+    return s3().get_object(Bucket=bucket(), Key=item["s3_key"])["Body"].read()
+
+
+def extract_text(item):
+    """ファイルの中身を文字として取り出す（テキスト、Markdown、CSV、HTML、PDF）"""
+    data = read_bytes(item)
+    ext = item["ext"]
+    if ext in ("txt", "md", "csv", "html"):
+        return data.decode("utf-8", errors="replace")
+    if ext == "pdf":
+        import io
+
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(data))
+        text = "\n\n".join((page.extract_text() or "") for page in reader.pages)
+        if not text.strip():
+            raise ValueError("この PDF からは文字を取り出せませんでした（画像だけの PDF の可能性があります）。")
+        return text
+    raise ValueError(f"{ext} 形式は文字として読めません。")
+
+
 def content_block(item, index):
     """Claude に渡す形（画像 or 文書）にする"""
-    data = s3().get_object(Bucket=bucket(), Key=item["s3_key"])["Body"].read()
+    data = read_bytes(item)
     kind, fmt = ALLOWED[item["ext"]]
     if kind == "image":
         return {"image": {"format": fmt, "source": {"bytes": data}}}

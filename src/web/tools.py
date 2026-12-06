@@ -1,0 +1,240 @@
+"""NAI v7: エージェントの道具箱
+
+AI（Claude）は「この道具を、この入力で使いたい」と伝えてくる。
+NAI はここにある関数でそれを実行し、結果を AI に返す。
+
+道具箱（画面で選ぶ単位）と、AI に見せる道具（関数）の関係:
+  files    : ファイル読み込み → list_files, read_file
+  calc     : 計算             → calculator
+  datetime : 日時の取得       → get_datetime
+"""
+import ast
+import math
+import operator
+from datetime import datetime, timedelta, timezone
+
+import files
+import knowledge
+
+JST = timezone(timedelta(hours=9))
+MAX_READ_CHARS = 20000  # 1回に読むファイルの最大文字数
+
+# 画面に出す道具箱の一覧
+TOOLBOX = [
+    {
+        "key": "files",
+        "label": "ファイル読み込み",
+        "description": "保存してあるファイルの一覧を見て、中身（テキスト・CSV・Markdown・HTML・PDF）を読む",
+        "tools": ["list_files", "read_file"],
+    },
+    {
+        "key": "calc",
+        "label": "計算",
+        "description": "四則演算、累乗、平方根などを正確に計算する",
+        "tools": ["calculator"],
+    },
+    {
+        "key": "datetime",
+        "label": "日時の取得",
+        "description": "今の日付・時刻・曜日（日本時間）を調べる",
+        "tools": ["get_datetime"],
+    },
+]
+TOOLBOX_KEYS = [t["key"] for t in TOOLBOX]
+
+# 道具を持つエージェントに、AI への指示として付け足す説明
+PROMPT_HINTS = {
+    "files": "ユーザーが NAI に保存（アップロード）したファイルは、list_files で一覧を調べ、read_file で中身を読めます。"
+             "「ファイル」「資料」「保存している〇〇」「PDF」などの話が出たら、まず list_files で一覧を確認してください。"
+             "あなたが読めるのは NAI に保存されたファイルだけです（ユーザーのパソコンの中は読めません）。",
+    "calc": "金額・割合・合計など、正確さが必要な計算は、暗算せずに必ず calculator を使ってください。",
+    "datetime": "「今日」「明日」「今週」「何曜日」など、日付や時刻が関わるときは、必ず get_datetime で確かめてください。",
+}
+
+# 画面に「〇〇を使っています」と出すときの名前
+LABELS = {
+    "load_skill": "スキルの読み込み",
+    "search_knowledge": "ナレッジ検索",
+    "list_files": "ファイル一覧",
+    "read_file": "ファイル読み込み",
+    "calculator": "計算",
+    "get_datetime": "日時の取得",
+}
+
+# AI に見せる道具の説明（Bedrock の toolSpec の形）
+SPECS = {
+    "list_files": {
+        "name": "list_files",
+        "description": "ユーザーが NAI に保存しているファイルの一覧（ID、名前、大きさ、保存日時）を返す。"
+                       "ファイルの中身を読む前に、どのファイルがあるか調べるときに使う。",
+        "inputSchema": {"json": {"type": "object", "properties": {}}},
+    },
+    "read_file": {
+        "name": "read_file",
+        "description": "保存しているファイルの中身をテキストとして読む。テキスト、Markdown、CSV、HTML、PDF に対応。"
+                       "file_id は list_files で調べた ID を使う。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"file_id": {"type": "string", "description": "読むファイルの ID"}},
+            "required": ["file_id"],
+        }},
+    },
+    "calculator": {
+        "name": "calculator",
+        "description": "数式を正確に計算する。使える記号: + - * / // % ** と括弧。"
+                       "使える関数: sqrt, abs, round, min, max, floor, ceil, log, log10, exp, sin, cos, tan。定数: pi, e。"
+                       "金額や割合など、正確さが必要な計算では必ず使う。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"expression": {"type": "string", "description": "計算する式。例: (1200 * 1.1) + 350"}},
+            "required": ["expression"],
+        }},
+    },
+    "get_datetime": {
+        "name": "get_datetime",
+        "description": "今の日付・時刻・曜日（日本時間）を返す。「今日」「明日」「何曜日」などを答えるときに使う。",
+        "inputSchema": {"json": {"type": "object", "properties": {}}},
+    },
+}
+
+
+def tool_names(toolbox_keys, context=None):
+    """エージェントの道具箱・スキル・ナレッジから、AI に見せる道具の名前の一覧を作る"""
+    names = []
+    for box in TOOLBOX:
+        if box["key"] in toolbox_keys:
+            names.extend(box["tools"])
+    if context and context.get("skills"):
+        names.append("load_skill")
+    if context and context.get("knowledge"):
+        names.append("search_knowledge")
+    return names
+
+
+def _dynamic_spec(name, context):
+    """スキルとナレッジの道具は、エージェントごとに中身が変わるので、その場で作る"""
+    if name == "load_skill":
+        return {
+            "name": "load_skill",
+            "description": "スキル（作業の手順やひな形）の本文を読む。システムの指示にある「使えるスキル」の中から、"
+                           "今の依頼に合うものがあれば、作業を始める前に必ず読んで、その手順に従う。",
+            "inputSchema": {"json": {
+                "type": "object",
+                "properties": {"skill_name": {
+                    "type": "string", "enum": sorted(context["skills"].keys()), "description": "読むスキルの名前",
+                }},
+                "required": ["skill_name"],
+            }},
+        }
+    if name == "search_knowledge":
+        return {
+            "name": "search_knowledge",
+            "description": "エージェントのナレッジ（登録された資料）から、質問に関係する部分を探す。"
+                           "資料に書かれていそうな質問には、答える前に必ずこれで調べる。"
+                           "見つからなければ、言葉を変えて何回か探してよい。",
+            "inputSchema": {"json": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "探す言葉や質問（例：経費精算 締め日）"}},
+                "required": ["query"],
+            }},
+        }
+    return SPECS[name]
+
+
+def tool_config(toolbox_keys, context=None):
+    """Bedrock に渡す toolConfig。道具がなければ None"""
+    names = tool_names(toolbox_keys, context)
+    if not names:
+        return None
+    return {"tools": [{"toolSpec": _dynamic_spec(n, context or {})} for n in names]}
+
+
+def run(name, args, allowed, context=None):
+    """道具を実行する。(結果, 成功したか) を返す"""
+    context = context or {}
+    if name not in allowed:
+        return {"error": f"道具 {name} は、このエージェントでは使えません。"}, False
+    try:
+        if name == "load_skill":
+            skill_name = str(args.get("skill_name", ""))
+            body = context.get("skills", {}).get(skill_name)
+            if body is None:
+                return {"error": f"スキル「{skill_name}」はありません。"}, False
+            return {"skill_name": skill_name, "body": body}, True
+        if name == "search_knowledge":
+            return knowledge.search(str(args.get("query", "")), context.get("knowledge", [])), True
+        if name == "list_files":
+            return {"files": files.list_all()}, True
+        if name == "read_file":
+            return read_file(str(args.get("file_id", ""))), True
+        if name == "calculator":
+            return {"expression": args.get("expression", ""), "result": calculate(str(args.get("expression", "")))}, True
+        if name == "get_datetime":
+            now = datetime.now(JST)
+            return {
+                "datetime": now.isoformat(timespec="minutes"),
+                "weekday": "月火水木金土日"[now.weekday()] + "曜日",
+                "timezone": "Asia/Tokyo",
+            }, True
+    except Exception as e:  # 道具の失敗は AI に伝えて、AI に判断してもらう
+        return {"error": str(e)}, False
+    return {"error": f"道具 {name} はありません。"}, False
+
+
+# ---- ファイル読み込み ----
+
+def read_file(file_id):
+    item = files.get(file_id) if file_id else None
+    if not item:
+        raise ValueError("そのファイルは見つかりません。list_files で ID を確認してください。")
+    try:
+        text = files.extract_text(item)
+    except ValueError as e:
+        raise ValueError(f"{e} 会話に直接添付してください。")
+    truncated = len(text) > MAX_READ_CHARS
+    return {
+        "name": item["name"],
+        "content": text[:MAX_READ_CHARS],
+        "truncated": truncated,
+        "note": f"長いので最初の {MAX_READ_CHARS} 文字だけ読みました。" if truncated else "",
+    }
+
+
+# ---- 計算（安全のため、数式以外は受け付けない） ----
+
+_OPERATORS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow,
+    ast.USub: operator.neg, ast.UAdd: operator.pos,
+}
+_FUNCTIONS = {
+    "sqrt": math.sqrt, "abs": abs, "round": round, "min": min, "max": max, "floor": math.floor,
+    "ceil": math.ceil, "log": math.log, "log10": math.log10, "exp": math.exp,
+    "sin": math.sin, "cos": math.cos, "tan": math.tan,
+}
+_CONSTANTS = {"pi": math.pi, "e": math.e}
+
+
+def calculate(expression):
+    if len(expression) > 500:
+        raise ValueError("式が長すぎます。")
+    tree = ast.parse(expression.replace("×", "*").replace("÷", "/").replace("^", "**"), mode="eval")
+    return _eval(tree.body)
+
+
+def _eval(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
+        left, right = _eval(node.left), _eval(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > 100:
+            raise ValueError("累乗が大きすぎます。")
+        return _OPERATORS[type(node.op)](left, right)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _OPERATORS:
+        return _OPERATORS[type(node.op)](_eval(node.operand))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCTIONS \
+            and not node.keywords:
+        return _FUNCTIONS[node.func.id](*[_eval(a) for a in node.args])
+    if isinstance(node, ast.Name) and node.id in _CONSTANTS:
+        return _CONSTANTS[node.id]
+    raise ValueError("計算できない式です（数字・演算子・決められた関数だけ使えます）。")

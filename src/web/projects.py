@@ -38,6 +38,7 @@ def public(item):
         "name": item.get("name", ""),
         "instructions": item.get("instructions", ""),
         "file_ids": list(item.get("file_ids", [])),
+        "default_agent_id": item.get("default_agent_id") or "",
         "updated_at": item.get("updated_at", ""),
     }
 
@@ -58,13 +59,14 @@ def list_all():
     return [public(i) for i in items]
 
 
-def create(name, instructions="", file_ids=None):
+def create(name, instructions="", file_ids=None, default_agent_id=""):
     now = _now()
     item = {
         "project_id": uuid.uuid4().hex,
         "name": name,
         "instructions": instructions,
         "file_ids": list(file_ids or []),
+        "default_agent_id": default_agent_id or "",
         "created_at": now,
         "updated_at": now,
     }
@@ -72,12 +74,14 @@ def create(name, instructions="", file_ids=None):
     return public(item)
 
 
-def update(project_id, name, instructions, file_ids):
+def update(project_id, name, instructions, file_ids, default_agent_id=""):
     table().update_item(
         Key={"project_id": project_id},
-        UpdateExpression="SET #n = :n, instructions = :i, file_ids = :f, updated_at = :u",
+        UpdateExpression="SET #n = :n, instructions = :i, file_ids = :f, default_agent_id = :a, updated_at = :u",
         ExpressionAttributeNames={"#n": "name"},
-        ExpressionAttributeValues={":n": name, ":i": instructions, ":f": list(file_ids), ":u": _now()},
+        ExpressionAttributeValues={
+            ":n": name, ":i": instructions, ":f": list(file_ids), ":a": default_agent_id or "", ":u": _now(),
+        },
         ConditionExpression="attribute_exists(project_id)",
     )
 

@@ -52,7 +52,7 @@ def make_title(text):
     return first_line[:30] + ("…" if len(first_line) > 30 else "")
 
 
-def create_conversation(first_text, model_id, project_id=None):
+def create_conversation(first_text, model_id, project_id=None, agent_id=None):
     conversations, _ = _tables()
     now = _now()
     item = {
@@ -64,6 +64,8 @@ def create_conversation(first_text, model_id, project_id=None):
     }
     if project_id:
         item["project_id"] = project_id
+    if agent_id:
+        item["agent_id"] = agent_id
     conversations.put_item(Item=item)
     return item
 
@@ -119,7 +121,7 @@ def get_messages(conversation_id):
 
 
 def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, output_tokens=0, cost_micro=0,
-                 file_ids=None):
+                 file_ids=None, agent_id="", tools_used=None):
     """あなたの発言（添付ファイルの ID も）と AI の回答を、続けて2行保存する"""
     _, messages = _tables()
     now = _now()
@@ -138,17 +140,19 @@ def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, ou
             "text": reply, "model_id": model_id,
             "input_tokens": int(input_tokens), "output_tokens": int(output_tokens),
             "cost_micro_usd": int(cost_micro),
+            "agent_id": agent_id or "",
+            "tools_used": list(tools_used or []),
             "created_at": now,
         })
 
 
-def touch_conversation(conversation_id, model_id, cost_micro=0):
-    """会話の更新日時・最後に使ったモデルを記録し、会話の使用料に足す。足したあとの合計を返す"""
+def touch_conversation(conversation_id, model_id, cost_micro=0, agent_id=""):
+    """会話の更新日時・最後に使ったモデルとエージェントを記録し、会話の使用料に足す。足したあとの合計を返す"""
     conversations, _ = _tables()
     res = conversations.update_item(
         Key={"conversation_id": conversation_id},
-        UpdateExpression="SET updated_at = :u, model_id = :m ADD cost_micro_usd :c",
-        ExpressionAttributeValues={":u": _now(), ":m": model_id, ":c": int(cost_micro)},
+        UpdateExpression="SET updated_at = :u, model_id = :m, agent_id = :a ADD cost_micro_usd :c",
+        ExpressionAttributeValues={":u": _now(), ":m": model_id, ":a": agent_id or "", ":c": int(cost_micro)},
         ReturnValues="UPDATED_NEW",
     )
     return int(res.get("Attributes", {}).get("cost_micro_usd", 0))

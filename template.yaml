@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v6 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, model switching and usage display
+Description: NAI v7.2 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills and knowledge, model switching and usage display
 
 Globals:
   Function:
@@ -37,6 +37,8 @@ Resources:
           NAI_USAGE_TABLE: !Ref UsageTable
           NAI_FILES_TABLE: !Ref FilesTable
           NAI_PROJECTS_TABLE: !Ref ProjectsTable
+          NAI_AGENTS_TABLE: !Ref AgentsTable
+          NAI_SKILLS_TABLE: !Ref SkillsTable
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
         # Claude（Bedrock）を呼び出す権限
@@ -62,6 +64,10 @@ Resources:
             TableName: !Ref FilesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ProjectsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AgentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SkillsTable
         # ファイルの保存先（S3）を読み書きする権限
         - S3CrudPolicy:
             BucketName: !Sub "nai-files-${AWS::AccountId}"
@@ -170,6 +176,36 @@ Resources:
           AttributeType: S
       KeySchema:
         - AttributeName: project_id
+          KeyType: HASH
+
+  # エージェント（名前・説明・役割・モデル・道具）
+  AgentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-agents
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: agent_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: agent_id
+          KeyType: HASH
+
+  # スキル（名前・説明・本文）
+  SkillsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-skills
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: skill_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: skill_id
           KeyType: HASH
 
   # ファイルの保存先（S3）。インターネットからは直接見られないようにする

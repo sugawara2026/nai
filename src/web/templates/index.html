@@ -28,6 +28,43 @@
       background: #fff; font-size: 14px; font-family: inherit;
     }
     #modelinfo { font-size: 12px; color: #78716c; margin-left: 8px; }
+    #agent {
+      margin-left: 10px; padding: 5px 8px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; font-size: 14px; font-family: inherit; max-width: 180px;
+    }
+    #model:disabled { color: #78716c; background: #f5f5f4; }
+    #agentslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
+    #agentslist li { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    #agentslist li:hover { background: #f0efed; }
+    #agentslist .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #agentslist .ops { display: flex; gap: 2px; }
+    #agentslist .ops button {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; color: #78716c; font-size: 13px; border-radius: 4px;
+    }
+    #agentslist .ops button:hover { background: #d6d3d1; color: #1c1917; }
+    #agentslist .add { justify-content: center; color: #1d4ed8; cursor: pointer; font-weight: 600; }
+    body.show-agents #convs, body.show-agents #fileslist { display: none; }
+    body.show-agents #agentslist { display: block; }
+    #skillslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
+    #skillslist li { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    #skillslist li:hover { background: #f0efed; }
+    #skillslist .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #skillslist .ops button {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; color: #78716c; font-size: 13px; border-radius: 4px;
+    }
+    #skillslist .ops button:hover { background: #d6d3d1; color: #1c1917; }
+    #skillslist .add { justify-content: center; color: #1d4ed8; cursor: pointer; font-weight: 600; }
+    body.show-skills #convs, body.show-skills #fileslist, body.show-skills #agentslist { display: none; }
+    body.show-skills #skillslist { display: block; }
+    .checks { max-height: 150px; overflow-y: auto; border: 1px solid #e7e5e4; border-radius: 8px; padding: 6px 10px; }
+    .checks label { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; color: #1c1917; font-size: 13px; }
+    .checks small { display: block; color: #78716c; }
+    #sbody { height: 260px; font-family: ui-monospace, Consolas, "Yu Gothic UI", monospace; font-size: 13px; }
+    #atools label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; color: #1c1917; font-size: 13px; }
+    #atools small { display: block; color: #78716c; }
+    dialog select {
+      width: 100%; padding: 8px 10px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; font-family: inherit;
+    }
     #usagebar {
       padding: 6px 16px; font-size: 12px; color: #57534e; background: #fafaf9;
       border-bottom: 1px solid #e7e5e4; display: flex; flex-wrap: wrap; gap: 4px 16px;
@@ -89,8 +126,8 @@
     .hint2 { font-size: 12px; color: #a8a29e; margin-top: 4px; }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
-      flex: 1; padding: 6px; border: 1px solid #d6d3d1; border-radius: 8px;
-      background: #fff; cursor: pointer; font-size: 13px;
+      flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; cursor: pointer; font-size: 12px; white-space: nowrap;
     }
     .tabs button.on { background: #e7e5e4; font-weight: 600; }
     #fileslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
@@ -104,6 +141,7 @@
       font-size: 13px; border-radius: 4px; text-decoration: none;
     }
     #fileslist .ops button:hover, #fileslist .ops a:hover { background: #d6d3d1; color: #1c1917; }
+    .tooluse { font-size: 12px; color: #78716c; margin: -8px 0 12px 4px; }
     body.show-files #convs { display: none; }
     body.show-files #fileslist { display: block; }
     #chips { max-width: 760px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -176,6 +214,7 @@
     @media (max-width: 760px) {
       #menu { display: inline-block; }
       #user, header .model, #modelinfo { display: none; }
+      #agent { max-width: 110px; }
       aside {
         position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; width: 80%; max-width: 300px;
         transform: translateX(-100%); transition: transform .2s; box-shadow: 2px 0 12px rgba(0,0,0,.15);
@@ -190,6 +229,7 @@
     <div>
       <button id="menu" type="button" aria-label="会話一覧">☰</button>
       <h1>NAI</h1>
+      <select id="agent" title="使うエージェント"></select>
       <select id="model" title="使うモデル"></select>
       <span id="modelinfo"></span>
     </div>
@@ -216,9 +256,13 @@
       <div class="tabs">
         <button type="button" id="tab-convs" class="on">会話</button>
         <button type="button" id="tab-files">ファイル</button>
+        <button type="button" id="tab-agents">エージェント</button>
+        <button type="button" id="tab-skills">スキル</button>
       </div>
       <ul id="convs"></ul>
       <ul id="fileslist"></ul>
+      <ul id="agentslist"></ul>
+      <ul id="skillslist"></ul>
     </aside>
 
     <div class="chat">
@@ -244,6 +288,8 @@
       <label for="pinst">指示文（このプロジェクトの会話すべてで、AI に伝える内容）</label>
       <textarea id="pinst" maxlength="4000"
         placeholder="例：私は転職活動中です。応募書類の添削では、具体的な改善案を箇条書きで出してください。"></textarea>
+      <label for="pagent">いつも使うエージェント（このプロジェクトで新しい会話を始めるとき）</label>
+      <select id="pagent"></select>
       <label>参考ファイル（5件まで。「ファイル」タブでアップロードしたものから選ぶ）</label>
       <div id="pfiles"></div>
       <p class="hint2">参考ファイルは、このプロジェクトの会話で毎回 AI に渡されます（その分の料金がかかります）。</p>
@@ -251,6 +297,49 @@
         <button type="button" class="danger" id="pdelete">削除</button>
         <button type="button" id="pcancel">キャンセル</button>
         <button type="submit" class="primary" id="psave">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="adlg">
+    <form method="dialog" id="aform">
+      <h2 id="atitle">エージェント</h2>
+      <label for="aname">名前</label>
+      <input type="text" id="aname" maxlength="30" required placeholder="例：経理係">
+      <label for="adesc">説明（何をするエージェントか。あとで自動振り分けにも使う）</label>
+      <input type="text" id="adesc" maxlength="200" placeholder="例：家計や経費の計算、表の集計が得意">
+      <label for="ainst">役割（指示文）</label>
+      <textarea id="ainst" maxlength="4000"
+        placeholder="例：あなたは丁寧な経理担当です。金額は必ず計算の道具で確かめ、結果は表にまとめてください。"></textarea>
+      <label for="amodel">使うモデル</label>
+      <select id="amodel"></select>
+      <label>使える道具</label>
+      <div id="atools"></div>
+      <label>スキル（「スキル」タブで作ったものから選ぶ。AI が必要なときだけ読む）</label>
+      <div id="askills" class="checks"></div>
+      <label>ナレッジ（このエージェント専用の資料。30件まで。質問に関係する部分だけを探して使う）</label>
+      <div id="aknow" class="checks"></div>
+      <div class="dlg-buttons">
+        <button type="button" class="danger" id="adelete">削除</button>
+        <button type="button" id="acancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sdlg">
+    <form method="dialog" id="sform">
+      <h2 id="stitle">スキル</h2>
+      <label for="sname">名前</label>
+      <input type="text" id="sname" maxlength="40" required placeholder="例：議事録の書き方">
+      <label for="sdesc">説明（どんなときに使うスキルか。AI はこれを見て、読むかどうかを決める）</label>
+      <input type="text" id="sdesc" maxlength="200" placeholder="例：会議のメモから議事録を作るときに使う">
+      <label for="sbody">本文（手順やひな形を Markdown で）</label>
+      <textarea id="sbody" maxlength="20000" placeholder="# 議事録の書き方&#10;1. 日時・参加者・議題を最初に書く&#10;2. 決定事項は「決定」として箇条書き&#10;3. 宿題は「担当・期限」をつけて表にする"></textarea>
+      <div class="dlg-buttons">
+        <button type="button" class="danger" id="sdelete">削除</button>
+        <button type="button" id="scancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
       </div>
     </form>
   </dialog>
@@ -316,10 +405,13 @@
       }
     }
     // 回答の下に「約0.85円 · モデル名」を小さく表示する
-    function addMeta(row, costJpy, modelName, text) {
+    function addMeta(row, costJpy, modelName, text, agentName, toolsUsed) {
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = "約" + yen(costJpy) + "円" + (modelName ? " · " + modelName : "");
+      meta.textContent = "約" + yen(costJpy) + "円"
+        + (agentName ? " · 🤖 " + agentName : "")
+        + (modelName ? " · " + modelName : "")
+        + (toolsUsed && toolsUsed.length ? " · 🔧 " + toolsUsed.join("、") : "");
       if (text) {
         const save = document.createElement("button");
         save.type = "button";
@@ -391,6 +483,7 @@
       document.getElementById("pname").value = p ? p.name : "";
       document.getElementById("pinst").value = p ? p.instructions : "";
       document.getElementById("pdelete").style.display = p ? "" : "none";
+      fillAgentOptions(document.getElementById("pagent"), p ? p.default_agent_id : "", "なし");
       const box = document.getElementById("pfiles");
       box.textContent = "読み込み中…";
       pdlg.showModal();
@@ -419,6 +512,7 @@
         name: document.getElementById("pname").value.trim(),
         instructions: document.getElementById("pinst").value.trim(),
         file_ids: Array.from(document.querySelectorAll("#pfiles input:checked")).map((c) => c.value),
+        default_agent_id: document.getElementById("pagent").value,
       };
       try {
         let id;
@@ -444,6 +538,247 @@
         await loadProjects("");
         newConv();
         loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    // ---- エージェント ----
+    let agentsCache = [], toolbox = [];
+    const agentSel = document.getElementById("agent");
+    const agentsList = document.getElementById("agentslist");
+    const adlg = document.getElementById("adlg");
+    let editingAgent = null;
+
+    function fillAgentOptions(sel, selected, noneLabel) {
+      sel.innerHTML = "";
+      const none = document.createElement("option");
+      none.value = ""; none.textContent = noneLabel;
+      sel.appendChild(none);
+      for (const a of agentsCache) {
+        const o = document.createElement("option");
+        o.value = a.id; o.textContent = "🤖 " + a.name;
+        o.title = a.description;
+        sel.appendChild(o);
+      }
+      sel.value = agentsCache.some((a) => a.id === selected) ? selected : "";
+    }
+    function currentAgent() {
+      return agentsCache.find((a) => a.id === agentSel.value) || null;
+    }
+    // エージェントを選んだら、モデルはエージェントの設定に合わせる（選べなくする）
+    function applyAgent() {
+      const a = currentAgent();
+      if (a) setModel(a.model_id);
+      modelSel.disabled = !!a;
+      modelSel.title = a ? "モデルはエージェントの設定で決まります" : "使うモデル";
+    }
+    function setAgent(id) {
+      agentSel.value = agentsCache.some((a) => a.id === id) ? id : "";
+      applyAgent();
+    }
+    agentSel.addEventListener("change", applyAgent);
+
+    async function loadAgents() {
+      try {
+        const data = await api("GET", "/api/agents");
+        agentsCache = data.agents;
+        toolbox = data.toolbox;
+      } catch (err) {
+        agentsCache = [];
+      }
+      const keep = agentSel.value;
+      fillAgentOptions(agentSel, keep, "エージェントなし");
+      applyAgent();
+      renderAgentsList();
+    }
+    function renderAgentsList() {
+      agentsList.innerHTML = "";
+      const add = document.createElement("li");
+      add.className = "add"; add.textContent = "＋ 新しいエージェント";
+      add.onclick = () => openAgentDialog(null);
+      agentsList.appendChild(add);
+      for (const a of agentsCache) {
+        const li = document.createElement("li");
+        const t = document.createElement("span");
+        t.className = "t"; t.textContent = "🤖 " + a.name;
+        t.title = a.description || a.name;
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const use = document.createElement("button");
+        use.type = "button"; use.textContent = "💬"; use.title = "このエージェントで新しい会話";
+        use.onclick = () => { newConv(); setAgent(a.id); };
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎"; ed.title = "編集";
+        ed.onclick = () => openAgentDialog(a);
+        const cp = document.createElement("button");
+        cp.type = "button"; cp.textContent = "⧉"; cp.title = "コピー";
+        cp.onclick = async () => {
+          try { await api("POST", "/api/agents/" + a.id + "/copy"); await loadAgents(); } catch (err) { alert(err.message); }
+        };
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = async () => {
+          if (!confirm("エージェント「" + a.name + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+          try { await api("DELETE", "/api/agents/" + a.id); await loadAgents(); } catch (err) { alert(err.message); }
+        };
+        ops.append(use, ed, cp, del);
+        li.append(t, ops);
+        agentsList.appendChild(li);
+      }
+    }
+    function openAgentDialog(a) {
+      editingAgent = a;
+      document.getElementById("atitle").textContent = a ? "エージェントの設定" : "新しいエージェント";
+      document.getElementById("aname").value = a ? a.name : "";
+      document.getElementById("adesc").value = a ? a.description : "";
+      document.getElementById("ainst").value = a ? a.instructions : "";
+      document.getElementById("adelete").style.display = a ? "" : "none";
+      const ms = document.getElementById("amodel");
+      ms.innerHTML = "";
+      for (const m of MODELS) {
+        const o = document.createElement("option");
+        o.value = m.id;
+        o.textContent = m.name + "（賢さ" + stars(m.intelligence) + " 速さ" + stars(m.speed) + "）";
+        ms.appendChild(o);
+      }
+      ms.value = a && MODELS.some((m) => m.id === a.model_id) ? a.model_id : DEFAULT_MODEL;
+      const box = document.getElementById("atools");
+      box.innerHTML = "";
+      for (const t of toolbox) {
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = t.key; cb.checked = a ? a.tools.includes(t.key) : false;
+        const span = document.createElement("span");
+        span.textContent = t.label;
+        const small = document.createElement("small");
+        small.textContent = t.description;
+        span.appendChild(small);
+        label.append(cb, span);
+        box.appendChild(label);
+      }
+      adlg.showModal();
+      fillChecks("askills", "/api/skills", "skills", a ? a.skills : [], 20,
+        (sk) => [sk.name, sk.description], "まだスキルはありません（「スキル」タブで作れます）");
+      fillChecks("aknow", "/api/files", "files", a ? a.knowledge : [], 30,
+        (f) => [f.name, sizeText(f.size)], "まだファイルはありません（📎 や「ファイル」タブでアップロードできます）");
+    }
+    // チェックボックスの一覧を作る（スキルやナレッジの選択用）
+    async function fillChecks(boxId, url, key, chosenIds, max, describe, emptyText) {
+      const box = document.getElementById(boxId);
+      box.textContent = "読み込み中…";
+      let items = [];
+      try { items = (await api("GET", url))[key]; } catch (err) { box.textContent = err.message; return; }
+      box.innerHTML = "";
+      if (items.length === 0) { box.textContent = emptyText; return; }
+      const chosen = new Set(chosenIds);
+      for (const it of items) {
+        const [title, sub] = describe(it);
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = it.id; cb.checked = chosen.has(it.id);
+        cb.onchange = () => {
+          if (box.querySelectorAll("input:checked").length > max) { cb.checked = false; alert(max + " 件までです。"); }
+        };
+        const span = document.createElement("span");
+        span.textContent = title;
+        if (sub) { const small = document.createElement("small"); small.textContent = sub; span.appendChild(small); }
+        label.append(cb, span);
+        box.appendChild(label);
+      }
+    }
+    document.getElementById("acancel").addEventListener("click", () => adlg.close());
+    document.getElementById("aform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById("aname").value.trim(),
+        description: document.getElementById("adesc").value.trim(),
+        instructions: document.getElementById("ainst").value.trim(),
+        model_id: document.getElementById("amodel").value,
+        tools: Array.from(document.querySelectorAll("#atools input:checked")).map((c) => c.value),
+        skills: Array.from(document.querySelectorAll("#askills input:checked")).map((c) => c.value),
+        knowledge: Array.from(document.querySelectorAll("#aknow input:checked")).map((c) => c.value),
+      };
+      try {
+        if (editingAgent) await api("PATCH", "/api/agents/" + editingAgent.id, body);
+        else await api("POST", "/api/agents", body);
+        adlg.close();
+        await loadAgents();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+    document.getElementById("adelete").addEventListener("click", async () => {
+      if (!editingAgent) return;
+      if (!confirm("エージェント「" + editingAgent.name + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+      try {
+        await api("DELETE", "/api/agents/" + editingAgent.id);
+        adlg.close();
+        await loadAgents();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    // ---- スキル ----
+    const skillsList = document.getElementById("skillslist");
+    const sdlg = document.getElementById("sdlg");
+    let editingSkill = null;
+    async function loadSkills() {
+      let items = [];
+      try { items = (await api("GET", "/api/skills")).skills; } catch (err) { alert(err.message); }
+      skillsList.innerHTML = "";
+      const add = document.createElement("li");
+      add.className = "add"; add.textContent = "＋ 新しいスキル";
+      add.onclick = () => openSkillDialog(null);
+      skillsList.appendChild(add);
+      for (const sk of items) {
+        const li = document.createElement("li");
+        const t = document.createElement("span");
+        t.className = "t"; t.textContent = "📘 " + sk.name; t.title = sk.description || sk.name;
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎"; ed.title = "編集";
+        ed.onclick = () => openSkillDialog(sk);
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = () => deleteSkill(sk);
+        ops.append(ed, del);
+        li.append(t, ops);
+        skillsList.appendChild(li);
+      }
+    }
+    function openSkillDialog(sk) {
+      editingSkill = sk;
+      document.getElementById("stitle").textContent = sk ? "スキルの編集" : "新しいスキル";
+      document.getElementById("sname").value = sk ? sk.name : "";
+      document.getElementById("sdesc").value = sk ? sk.description : "";
+      document.getElementById("sbody").value = sk ? sk.body : "";
+      document.getElementById("sdelete").style.display = sk ? "" : "none";
+      sdlg.showModal();
+    }
+    async function deleteSkill(sk) {
+      if (!confirm("スキル「" + sk.name + "」を削除しますか？\nこの操作は元に戻せません。")) return false;
+      try { await api("DELETE", "/api/skills/" + sk.id); await loadSkills(); return true; }
+      catch (err) { alert(err.message); return false; }
+    }
+    document.getElementById("scancel").addEventListener("click", () => sdlg.close());
+    document.getElementById("sdelete").addEventListener("click", async () => {
+      if (editingSkill && await deleteSkill(editingSkill)) sdlg.close();
+    });
+    document.getElementById("sform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById("sname").value.trim(),
+        description: document.getElementById("sdesc").value.trim(),
+        body: document.getElementById("sbody").value.trim(),
+      };
+      try {
+        if (editingSkill) await api("PATCH", "/api/skills/" + editingSkill.id, body);
+        else await api("POST", "/api/skills", body);
+        sdlg.close();
+        await loadSkills();
       } catch (err) {
         alert(err.message);
       }
@@ -682,11 +1017,12 @@
             addUserBubble(m.text, (m.files || []).map((f) => f.name));
           } else {
             const row = addBubble(m.role, m.text, m.html);
-            if (m.cost_jpy !== undefined) addMeta(row, m.cost_jpy, m.model_name, m.text);
+            if (m.cost_jpy !== undefined) addMeta(row, m.cost_jpy, m.model_name, m.text, m.agent_name, m.tools_used);
           }
         }
         if (data.messages.length === 0) showEmpty();
         setModel(data.model_id);
+        setAgent(data.agent_id);
         convTotal = data.total_jpy || 0;
         showConvTotal();
         showProjectLabel(data.project_id);
@@ -713,6 +1049,8 @@
       showConvTotal();
       showProjectLabel(currentProject());
       setModel(DEFAULT_MODEL);
+      const proj = projectsCache.find((x) => x.id === currentProject());
+      setAgent(proj ? proj.default_agent_id : "");
       showEmpty();
       markActive();
       input.focus();
@@ -749,6 +1087,7 @@
       const mine = addUserBubble(text, sending.map((a) => a.name));
       const thinking = addBubble("assistant thinking", "考え中…");
       let answer = null;  // 回答の吹き出し（最初の文字が届いたら作る）
+      let toolNote = null;  // 「🔧 〇〇を使っています…」の表示
       send.disabled = true;
       try {
         const res = await fetch("/api/chat", {
@@ -758,6 +1097,7 @@
             conversation_id: currentId, text: text, model_id: modelSel.value,
             file_ids: sending.map((a) => a.id),
             project_id: currentId ? null : currentProject(),
+            agent_id: agentSel.value || null,
           }),
         });
         // 回答が始まる前のエラー（ログイン切れ、入力の誤りなど）
@@ -786,6 +1126,11 @@
               reply += ev.text;
               answer.firstChild.textContent = reply;  // 届いた分をそのまま表示
               log.scrollTop = log.scrollHeight;
+            } else if (ev.type === "tool") {
+              if (!toolNote) { toolNote = document.createElement("div"); toolNote.className = "tooluse"; }
+              toolNote.textContent = "🔧 " + ev.name + "を使っています…";
+              if (answer) list.appendChild(toolNote); else thinking.before(toolNote);
+              log.scrollTop = log.scrollHeight;
             } else if (ev.type === "error") {
               throw new Error(ev.error);
             } else if (ev.type === "done") {
@@ -793,6 +1138,7 @@
             }
           }
         }
+        if (toolNote) toolNote.remove();
         if (!done) throw new Error("通信が途中で切れました。もう一度送ってください。");
         // 全部届いたら、見出しや箇条書きをきれいに表示し直す
         thinking.remove();
@@ -801,7 +1147,7 @@
         bubble.classList.add("md");
         bubble.innerHTML = done.reply_html;
         if (!currentId) currentId = done.conversation_id;  // 新しい会話が保存された
-        addMeta(answer, done.cost_jpy, done.model_name, reply);
+        addMeta(answer, done.cost_jpy, done.model_name, done.reply || reply, done.agent_name, done.tools_used);
         attachments = [];  // 送ったので添付を空にする
         renderChips();
         convTotal = done.conversation_jpy;
@@ -811,6 +1157,7 @@
         await loadList();
       } catch (err) {
         thinking.remove();
+        if (toolNote) toolNote.remove();
         if (answer) answer.remove();
         mine.remove();
         input.value = text;  // もう一度送れるように、入力欄に戻す
@@ -842,12 +1189,20 @@
     });
     function showTab(which) {
       document.body.classList.toggle("show-files", which === "files");
-      document.getElementById("tab-convs").classList.toggle("on", which !== "files");
+      document.body.classList.toggle("show-agents", which === "agents");
+      document.body.classList.toggle("show-skills", which === "skills");
+      document.getElementById("tab-skills").classList.toggle("on", which === "skills");
+      if (which === "skills") loadSkills();
+      document.getElementById("tab-convs").classList.toggle("on", which === "convs");
       document.getElementById("tab-files").classList.toggle("on", which === "files");
+      document.getElementById("tab-agents").classList.toggle("on", which === "agents");
       if (which === "files") loadFiles();
+      if (which === "agents") loadAgents();
     }
     document.getElementById("tab-convs").addEventListener("click", () => showTab("convs"));
     document.getElementById("tab-files").addEventListener("click", () => showTab("files"));
+    document.getElementById("tab-agents").addEventListener("click", () => showTab("agents"));
+    document.getElementById("tab-skills").addEventListener("click", () => showTab("skills"));
     document.getElementById("menu").addEventListener("click", (e) => {
       e.stopPropagation();
       document.body.classList.toggle("side-open");
@@ -858,7 +1213,7 @@
     });
 
     showEmpty();
-    loadProjects("").then(loadList);
+    loadAgents().then(() => loadProjects("")).then(loadList);
     loadUsage();
     input.focus();
   </script>
