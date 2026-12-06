@@ -10,18 +10,21 @@ import json
 import os
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from flask import (
-    Flask, Response, abort, jsonify, render_template, request, session, stream_with_context,
+    Flask, Response, abort, jsonify, redirect, render_template, request, session, stream_with_context,
 )
 
 import config
+import files
 import store
 from auth import auth_enabled, bp as auth_bp, login_required
 from markdown_render import to_html
+
+JST = timezone(timedelta(hours=9))
 
 app = Flask(__name__)
 app.register_blueprint(auth_bp)
@@ -39,6 +42,7 @@ def load_secret_key():
 app.config.update(
     SECRET_KEY=load_secret_key(),
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    MAX_CONTENT_LENGTH=5 * 1024 * 1024,  # アップロードは 5MB まで受け付ける（ファイル本体は 4MB まで）
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=auth_enabled(),
@@ -83,12 +87,34 @@ def jpy(micro):
     return round(config.micro_usd_to_jpy(micro), 2)
 
 
+def user_content(text, file_items):
+    """あなたの発言を Claude に渡す形にする（添付ファイルがあれば、文章の前に付ける）"""
+    blocks = [files.content_block(f, i + 1) for i, f in enumerate(file_items)]
+    blocks.append({"text": text})
+    return blocks
+
+
 def history_for_model(items):
-    """保存されている発言を、Claude に送る形にする（新しい方から最大 MAX_MESSAGES 件）"""
-    history = [{"role": m["role"], "content": [{"text": m["text"]}]} for m in items]
-    history = history[-config.MAX_MESSAGES:]
-    while history and history[0]["role"] != "user":
-        history.pop(0)  # Claude には、あなたの発言から始まる形で渡す必要がある
+    """保存されている発言を、Claude に送る形にする（新しい方から最大 MAX_MESSAGES 件）
+
+    前に添付したファイルも、もう一度いっしょに渡す（続けて質問しても内容を踏まえて答えられるように）。
+    """
+    items = items[-config.MAX_MESSAGES:]
+    while items and items[0]["role"] != "user":
+        items = items[1:]  # Claude には、あなたの発言から始まる形で渡す必要がある
+    history = []
+    for m in items:
+        if m["role"] == "user" and m.get("file_ids"):
+            found, missing = [], []
+            for fid in m["file_ids"]:
+                item = files.get(fid)
+                (found if item else missing).append(item or fid)
+            text = m["text"]
+            if missing:
+                text += f"\n\n（添付ファイル {len(missing)} 件は削除されたため、読めません）"
+            history.append({"role": "user", "content": user_content(text, found)})
+        else:
+            history.append({"role": m["role"], "content": [{"text": m["text"]}]})
     return history
 
 
@@ -156,6 +182,11 @@ def conversation(conversation_id):
     messages = []
     for m in items:
         msg = {"role": m["role"], "text": m["text"], "html": ""}
+        if m["role"] == "user" and m.get("file_ids"):
+            msg["files"] = []
+            for fid in m["file_ids"]:
+                item = files.get(fid)
+                msg["files"].append({"id": fid, "name": item["name"] if item else "（削除済み）"})
         if m["role"] == "assistant":
             msg["html"] = to_html(m["text"])
             msg["cost_jpy"] = jpy(int(m.get("cost_micro_usd", 0)))
@@ -198,6 +229,87 @@ def delete(conversation_id):
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
     return jsonify(ok=True)
+
+
+@app.get("/api/files")
+@login_required
+def file_list():
+    """ファイルの一覧（新しい順）"""
+    try:
+        return jsonify(files=files.list_all())
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+
+@app.post("/api/files")
+@login_required
+def file_upload():
+    """ファイルをアップロードする"""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify(error="ファイルが選ばれていません。"), 400
+    data = f.read()
+    problem = files.check_upload(f.filename, len(data))
+    if problem:
+        return jsonify(error=problem), 400
+    try:
+        return jsonify(file=files.save(f.filename, data))
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "S3")
+
+
+@app.post("/api/files/from-text")
+@login_required
+def file_from_text():
+    """AI の回答を Markdown ファイルとして保存する"""
+    data = request.get_json(silent=True) or {}
+    text = data.get("text")
+    conversation_id = data.get("conversation_id")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify(error="保存する内容がありません。"), 400
+    if conversation_id is not None and not valid_id(conversation_id):
+        conversation_id = None
+    name = data.get("name") or ("NAI_" + datetime.now(JST).strftime("%Y%m%d_%H%M%S") + ".md")
+    name = re.sub(r'[\\/:*?"<>|]', "_", str(name))[:100]
+    if not name.endswith(".md"):
+        name += ".md"
+    try:
+        return jsonify(file=files.save(name, text.encode("utf-8"), kind="output", conversation_id=conversation_id))
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "S3")
+
+
+@app.get("/api/files/<file_id>/download")
+@login_required
+def file_download(file_id):
+    """ファイルをダウンロードする（S3 の一時的な URL に移動する）"""
+    if not valid_id(file_id):
+        abort(404)
+    try:
+        item = files.get(file_id)
+        if not item:
+            abort(404)
+        return redirect(files.download_url(item))
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "S3")
+
+
+@app.delete("/api/files/<file_id>")
+@login_required
+def file_delete(file_id):
+    """ファイルを削除する"""
+    if not valid_id(file_id):
+        abort(404)
+    try:
+        files.delete(file_id)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "S3")
+    return jsonify(ok=True)
+
+
+@app.errorhandler(413)
+def too_large(e):
+    return jsonify(error="ファイルが大きすぎます（4MB まで）。"), 413
 
 
 @app.get("/api/usage")
@@ -244,6 +356,10 @@ def chat():
         return jsonify(error=f"1つのメッセージは {config.MAX_CHARS_PER_MESSAGE} 文字までです。"), 400
     if conversation_id is not None and not valid_id(conversation_id):
         return jsonify(error="会話の指定が正しくありません。"), 400
+    file_ids = data.get("file_ids") or []
+    if not isinstance(file_ids, list) or len(file_ids) > files.MAX_FILES_PER_MESSAGE \
+            or not all(valid_id(f) for f in file_ids):
+        return jsonify(error=f"添付できるファイルは {files.MAX_FILES_PER_MESSAGE} 件までです。"), 400
 
     # これまでの会話を読み込む（新しい会話なら空）
     try:
@@ -252,11 +368,16 @@ def chat():
             if not store.get_conversation(conversation_id):
                 return jsonify(error="会話が見つかりません。削除された可能性があります。"), 404
             past = store.get_messages(conversation_id)
+        attached = []
+        for fid in file_ids:
+            item = files.get(fid)
+            if not item:
+                return jsonify(error="添付したファイルが見つかりません。削除された可能性があります。"), 404
+            attached.append(item)
+        history = history_for_model(past)
+        history.append({"role": "user", "content": user_content(text, attached)})
     except (BotoCoreError, ClientError) as e:
-        return aws_error(e, "DynamoDB")
-
-    history = history_for_model(past)
-    history.append({"role": "user", "content": [{"text": text}]})
+        return aws_error(e, "S3/DynamoDB")
 
     def generate():
         nonlocal conversation_id
@@ -293,7 +414,7 @@ def chat():
                 conv = store.create_conversation(text, model["id"])
                 conversation_id, title = conv["conversation_id"], conv["title"]
             store.add_exchange(
-                conversation_id, text, reply, model["id"], input_tokens, output_tokens, cost,
+                conversation_id, text, reply, model["id"], input_tokens, output_tokens, cost, file_ids,
             )
             conversation_total = store.touch_conversation(conversation_id, model["id"], cost)
             month_total = store.add_monthly_usage(cost)

@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v4 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, model switching and usage display
+Description: NAI v5 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, model switching and usage display
 
 Globals:
   Function:
@@ -35,6 +35,8 @@ Resources:
           NAI_CONVERSATIONS_TABLE: !Ref ConversationsTable
           NAI_MESSAGES_TABLE: !Ref MessagesTable
           NAI_USAGE_TABLE: !Ref UsageTable
+          NAI_FILES_TABLE: !Ref FilesTable
+          NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
         # Claude（Bedrock）を呼び出す権限
         - Statement:
@@ -55,6 +57,11 @@ Resources:
             TableName: !Ref MessagesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsageTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FilesTable
+        # ファイルの保存先（S3）を読み書きする権限
+        - S3CrudPolicy:
+            BucketName: !Sub "nai-files-${AWS::AccountId}"
 
   # 今月の AWS の請求額を、毎朝9時に Cost Explorer から取ってくる
   CostFunction:
@@ -131,6 +138,41 @@ Resources:
       KeySchema:
         - AttributeName: month
           KeyType: HASH
+
+  # アップロードしたファイルと、AI の回答を保存したファイルの一覧
+  FilesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-files
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: file_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: file_id
+          KeyType: HASH
+
+  # ファイルの保存先（S3）。インターネットからは直接見られないようにする
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "nai-files-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
 
   # ログインの仕組み（Cognito ユーザープール）。ユーザーは管理者（自分）だけが作れる
   UserPool:

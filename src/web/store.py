@@ -101,17 +101,21 @@ def get_messages(conversation_id):
     return items
 
 
-def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, output_tokens=0, cost_micro=0):
-    """あなたの発言と AI の回答を、続けて2行保存する"""
+def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, output_tokens=0, cost_micro=0,
+                 file_ids=None):
+    """あなたの発言（添付ファイルの ID も）と AI の回答を、続けて2行保存する"""
     _, messages = _tables()
     now = _now()
     # 発言の順番。ミリ秒の時刻×10 にして、同じ瞬間でも「発言→回答」の順で重ならないようにする
     base = (time.time_ns() // 1_000_000) * 10
     with messages.batch_writer() as batch:
-        batch.put_item(Item={
+        user_item = {
             "conversation_id": conversation_id, "seq": base, "role": "user",
             "text": user_text, "created_at": now,
-        })
+        }
+        if file_ids:
+            user_item["file_ids"] = list(file_ids)
+        batch.put_item(Item=user_item)
         batch.put_item(Item={
             "conversation_id": conversation_id, "seq": base + 1, "role": "assistant",
             "text": reply, "model_id": model_id,

@@ -60,6 +60,42 @@
     }
     #convs .ops button:hover { background: #d6d3d1; color: #1c1917; }
     .side-empty { color: #a8a29e; font-size: 13px; padding: 8px 10px; }
+    .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
+    .tabs button {
+      flex: 1; padding: 6px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; cursor: pointer; font-size: 13px;
+    }
+    .tabs button.on { background: #e7e5e4; font-weight: 600; }
+    #fileslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
+    #fileslist li { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    #fileslist li:hover { background: #f0efed; }
+    #fileslist .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #fileslist .sz { color: #a8a29e; font-size: 11px; }
+    #fileslist .ops { display: flex; gap: 2px; }
+    #fileslist .ops button, #fileslist .ops a {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; color: #78716c;
+      font-size: 13px; border-radius: 4px; text-decoration: none;
+    }
+    #fileslist .ops button:hover, #fileslist .ops a:hover { background: #d6d3d1; color: #1c1917; }
+    body.show-files #convs { display: none; }
+    body.show-files #fileslist { display: block; }
+    #chips { max-width: 760px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+    #chips:empty { display: none; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px;
+      background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; color: #1e3a8a;
+    }
+    .chip button { border: none; background: none; cursor: pointer; color: #1e3a8a; padding: 0 2px; }
+    #attach {
+      width: 44px; border: 1px solid #d6d3d1; border-radius: 10px; background: #fff;
+      font-size: 18px; cursor: pointer;
+    }
+    .attached { font-size: 12px; opacity: .85; margin-top: 4px; }
+    .meta button {
+      border: none; background: none; cursor: pointer; color: #78716c; font-size: 12px;
+      padding: 0 4px; margin-left: 6px; border-radius: 4px;
+    }
+    .meta button:hover { background: #e7e5e4; color: #1c1917; }
 
     /* 右のチャット */
     .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -144,13 +180,22 @@
   <div class="app">
     <aside>
       <div class="side-top"><button id="new" type="button">＋ 新しい会話</button></div>
+      <div class="tabs">
+        <button type="button" id="tab-convs" class="on">会話</button>
+        <button type="button" id="tab-files">ファイル</button>
+      </div>
       <ul id="convs"></ul>
+      <ul id="fileslist"></ul>
     </aside>
 
     <div class="chat">
       <main id="log"><div class="inner" id="list"></div></main>
       <footer>
+        <div id="chips"></div>
         <form id="form">
+          <button id="attach" type="button" title="ファイルを添付（PDF・テキスト・画像など、4MB まで）">📎</button>
+          <input id="filepick" type="file" multiple hidden
+            accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.html,.png,.jpg,.jpeg,.gif,.webp">
           <textarea id="input" placeholder="メッセージを入力（Enter で送信、Shift + Enter で改行）"></textarea>
           <button id="send" type="submit">送信</button>
         </form>
@@ -219,11 +264,142 @@
       }
     }
     // 回答の下に「約0.85円 · モデル名」を小さく表示する
-    function addMeta(row, costJpy, modelName) {
+    function addMeta(row, costJpy, modelName, text) {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = "約" + yen(costJpy) + "円" + (modelName ? " · " + modelName : "");
+      if (text) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.textContent = "💾 保存";
+        save.title = "この回答を Markdown ファイルとして保存";
+        save.onclick = () => saveAnswer(text, save);
+        meta.appendChild(save);
+      }
       row.after(meta);
+    }
+
+    // ---- ファイル ----
+    let attachments = [];  // 次の発言に添付するファイル [{id, name}]
+    const chips = document.getElementById("chips");
+    const filesList = document.getElementById("fileslist");
+
+    function sizeText(n) {
+      return n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + "KB" : (n / 1024 / 1024).toFixed(1) + "MB";
+    }
+    function renderChips() {
+      chips.innerHTML = "";
+      for (const a of attachments) {
+        const c = document.createElement("span");
+        c.className = "chip";
+        c.textContent = (a.uploading ? "⏳ " : "📎 ") + a.name;
+        if (!a.uploading) {
+          const x = document.createElement("button");
+          x.type = "button"; x.textContent = "✕"; x.title = "添付をやめる";
+          x.onclick = () => { attachments = attachments.filter((b) => b !== a); renderChips(); };
+          c.appendChild(x);
+        }
+        chips.appendChild(c);
+      }
+    }
+    function attach(file) {
+      if (attachments.some((a) => a.id === file.id)) return;
+      if (attachments.length >= 5) { alert("添付できるのは 5 件までです。"); return; }
+      attachments.push({ id: file.id, name: file.name });
+      renderChips();
+    }
+    async function uploadFiles(fileList) {
+      for (const f of fileList) {
+        if (attachments.length >= 5) { alert("添付できるのは 5 件までです。"); break; }
+        const temp = { name: f.name, uploading: true };
+        attachments.push(temp);
+        renderChips();
+        try {
+          const form = new FormData();
+          form.append("file", f);
+          const res = await fetch("/api/files", { method: "POST", body: form });
+          let data = {};
+          try { data = await res.json(); } catch (e) { data = { error: "アップロードに失敗しました（" + res.status + "）。" }; }
+          if (res.status === 401 && data.login) { location.href = "/login"; return; }
+          if (!res.ok) throw new Error(data.error || "アップロードに失敗しました。");
+          Object.assign(temp, { id: data.file.id, name: data.file.name, uploading: false });
+        } catch (err) {
+          attachments = attachments.filter((a) => a !== temp);
+          alert(f.name + "：" + err.message);
+        }
+        renderChips();
+      }
+      loadFiles();
+    }
+    async function loadFiles() {
+      let data;
+      try {
+        data = await api("GET", "/api/files");
+      } catch (err) {
+        filesList.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "side-empty"; li.textContent = err.message;
+        filesList.appendChild(li);
+        return;
+      }
+      filesList.innerHTML = "";
+      if (data.files.length === 0) {
+        const li = document.createElement("li");
+        li.className = "side-empty"; li.textContent = "まだファイルはありません";
+        filesList.appendChild(li);
+      }
+      for (const f of data.files) {
+        const li = document.createElement("li");
+        const t = document.createElement("span");
+        t.className = "t";
+        t.textContent = (f.kind === "output" ? "💾 " : "📄 ") + f.name;
+        t.title = f.name + "（" + f.created_at.slice(0, 16).replace("T", " ") + "）";
+        const sz = document.createElement("span");
+        sz.className = "sz"; sz.textContent = sizeText(f.size);
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const at = document.createElement("button");
+        at.type = "button"; at.textContent = "📎"; at.title = "次の発言に添付";
+        at.onclick = () => { attach(f); document.body.classList.remove("side-open"); input.focus(); };
+        const dl = document.createElement("a");
+        dl.href = "/api/files/" + f.id + "/download"; dl.textContent = "⬇"; dl.title = "ダウンロード";
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = async () => {
+          if (!confirm("「" + f.name + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+          try {
+            await api("DELETE", "/api/files/" + f.id);
+            attachments = attachments.filter((a) => a.id !== f.id);
+            renderChips();
+            loadFiles();
+          } catch (err) { alert(err.message); }
+        };
+        ops.append(at, dl, del);
+        li.append(t, sz, ops);
+        filesList.appendChild(li);
+      }
+    }
+    async function saveAnswer(text, btn) {
+      btn.disabled = true;
+      try {
+        const data = await api("POST", "/api/files/from-text", { text: text, conversation_id: currentId });
+        btn.textContent = "✓ 保存しました（" + data.file.name + "）";
+        loadFiles();
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message);
+      }
+    }
+    // あなたの吹き出しに、添付したファイル名を付ける
+    function addUserBubble(text, fileNames) {
+      const row = addBubble("user", text);
+      if (fileNames && fileNames.length) {
+        const a = document.createElement("div");
+        a.className = "attached";
+        a.textContent = "📎 " + fileNames.join("、");
+        row.firstChild.appendChild(a);
+      }
+      return row;
     }
     const list = document.getElementById("list");
     const log = document.getElementById("log");
@@ -331,8 +507,12 @@
         const data = await api("GET", "/api/conversations/" + id);
         list.innerHTML = "";
         for (const m of data.messages) {
-          const row = addBubble(m.role, m.text, m.html);
-          if (m.role === "assistant" && m.cost_jpy !== undefined) addMeta(row, m.cost_jpy, m.model_name);
+          if (m.role === "user") {
+            addUserBubble(m.text, (m.files || []).map((f) => f.name));
+          } else {
+            const row = addBubble(m.role, m.text, m.html);
+            if (m.cost_jpy !== undefined) addMeta(row, m.cost_jpy, m.model_name, m.text);
+          }
         }
         if (data.messages.length === 0) showEmpty();
         setModel(data.model_id);
@@ -390,8 +570,10 @@
     async function sendMessage() {
       const text = input.value.trim();
       if (!text || send.disabled) return;
+      if (attachments.some((a) => a.uploading)) { alert("アップロードが終わるまでお待ちください。"); return; }
+      const sending = attachments.slice();
       input.value = "";
-      const mine = addBubble("user", text);
+      const mine = addUserBubble(text, sending.map((a) => a.name));
       const thinking = addBubble("assistant thinking", "考え中…");
       let answer = null;  // 回答の吹き出し（最初の文字が届いたら作る）
       send.disabled = true;
@@ -399,7 +581,10 @@
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ conversation_id: currentId, text: text, model_id: modelSel.value }),
+          body: JSON.stringify({
+            conversation_id: currentId, text: text, model_id: modelSel.value,
+            file_ids: sending.map((a) => a.id),
+          }),
         });
         // 回答が始まる前のエラー（ログイン切れ、入力の誤りなど）
         if (!res.ok || !res.body) {
@@ -442,7 +627,9 @@
         bubble.classList.add("md");
         bubble.innerHTML = done.reply_html;
         if (!currentId) currentId = done.conversation_id;  // 新しい会話が保存された
-        addMeta(answer, done.cost_jpy, done.model_name);
+        addMeta(answer, done.cost_jpy, done.model_name, reply);
+        attachments = [];  // 送ったので添付を空にする
+        renderChips();
         convTotal = done.conversation_jpy;
         showConvTotal();
         const budget = Number(document.getElementById("u-month").dataset.budget || 0);
@@ -472,6 +659,21 @@
       }
     });
     document.getElementById("new").addEventListener("click", newConv);
+    const filePick = document.getElementById("filepick");
+    document.getElementById("attach").addEventListener("click", () => filePick.click());
+    filePick.addEventListener("change", () => {
+      const picked = Array.from(filePick.files);
+      filePick.value = "";
+      if (picked.length) uploadFiles(picked);
+    });
+    function showTab(which) {
+      document.body.classList.toggle("show-files", which === "files");
+      document.getElementById("tab-convs").classList.toggle("on", which !== "files");
+      document.getElementById("tab-files").classList.toggle("on", which === "files");
+      if (which === "files") loadFiles();
+    }
+    document.getElementById("tab-convs").addEventListener("click", () => showTab("convs"));
+    document.getElementById("tab-files").addEventListener("click", () => showTab("files"));
     document.getElementById("menu").addEventListener("click", (e) => {
       e.stopPropagation();
       document.body.classList.toggle("side-open");
