@@ -224,3 +224,6 @@ __marimo__/
 
 # AWS SAM
 .aws-sam/
+
+# NAI build output
+.build/

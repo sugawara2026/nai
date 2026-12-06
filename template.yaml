@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v3 - Flask chat app on Lambda with Cognito login and DynamoDB history
+Description: NAI v3.5 - Flask chat app on Lambda (function URL, response streaming) with Cognito and DynamoDB
 
 Globals:
   Function:
@@ -8,25 +8,26 @@ Globals:
     MemorySize: 512
 
 Resources:
-  # ブラウザからのアクセスを受け付ける入口（API Gateway HTTP API）
-  NaiHttpApi:
-    Type: AWS::Serverless::HttpApi
-    Properties:
-      # 万一の大量アクセスで課金が膨らまないよう、受け付ける量に上限を設ける
-      DefaultRouteSettings:
-        ThrottlingBurstLimit: 10
-        ThrottlingRateLimit: 5
-
   # NAI 本体（Flask）。画面の表示、ログイン、Claude への問い合わせを担当
+  # Lambda Web Adapter を使い、関数 URL から回答を少しずつ（ストリーミングで）返す
   WebFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: src/web/
-      Handler: lambda_handler.lambda_handler
-      # API Gateway は 30 秒で打ち切るので、それより少し短くする
-      Timeout: 29
+      # tools/build_web.py で作った zip をそのまま使う
+      CodeUri: .build/web.zip
+      Handler: run.sh
+      Timeout: 300
+      Layers:
+        - !Sub "arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:30"
+      FunctionUrlConfig:
+        AuthType: NONE
+        InvokeMode: RESPONSE_STREAM
       Environment:
         Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_INVOKE_MODE: response_stream
+          AWS_LWA_PORT: "8080"
+          AWS_LWA_READINESS_CHECK_PATH: /healthz
           NAI_AUTH_ENABLED: "1"
           NAI_COGNITO_DOMAIN: !Sub "https://nai-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
           NAI_CLIENT_ID_PARAM: /nai/cognito-client-id
@@ -51,19 +52,6 @@ Resources:
             TableName: !Ref ConversationsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref MessagesTable
-      Events:
-        Root:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref NaiHttpApi
-            Path: /
-            Method: ANY
-        AllPaths:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref NaiHttpApi
-            Path: /{proxy+}
-            Method: ANY
 
   # 会話の一覧（会話1つにつき1行）。スタックを作り直してもデータは消さない
   ConversationsTable:
@@ -141,9 +129,9 @@ Resources:
       SupportedIdentityProviders:
         - COGNITO
       CallbackURLs:
-        - !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/callback"
+        - !Sub "${WebFunctionUrl.FunctionUrl}callback"
       LogoutURLs:
-        - !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+        - !GetAtt WebFunctionUrl.FunctionUrl
       PreventUserExistenceErrors: ENABLED
 
   # NAI 本体が読み込む、ログイン設定の ID
@@ -157,7 +145,7 @@ Resources:
 Outputs:
   AppUrl:
     Description: NAI URL (open in a browser or smartphone)
-    Value: !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+    Value: !GetAtt WebFunctionUrl.FunctionUrl
   UserPoolId:
     Description: Cognito user pool ID (used to create users)
     Value: !Ref UserPool

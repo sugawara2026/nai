@@ -6,6 +6,7 @@
 
 AWS 上では lambda_handler.py から起動され、Cognito のログインが必要になる。
 """
+import json
 import os
 import re
 import secrets
@@ -13,7 +14,9 @@ from datetime import timedelta
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
-from flask import Flask, abort, jsonify, render_template, request, session
+from flask import (
+    Flask, Response, abort, jsonify, render_template, request, session, stream_with_context,
+)
 
 import config
 import store
@@ -84,18 +87,26 @@ ERROR_MESSAGES = {
 }
 
 
-def aws_error(e, what):
-    """AWS のエラーを、画面に返すメッセージに変える"""
+def aws_error_message(e, what):
+    """AWS のエラーを、画面に出す日本語のメッセージと状態コードに変える"""
     if isinstance(e, NoCredentialsError):
-        return jsonify(error="AWS にログインしていません。ターミナルで aws login を実行してください。"), 500
+        return "AWS にログインしていません。ターミナルで aws login を実行してください。", 500
     if isinstance(e, ClientError):
         code = e.response.get("Error", {}).get("Code", "")
         detail = e.response.get("Error", {}).get("Message", "")
         app.logger.warning("%s error %s: %s", what, code, detail)
-        message = ERROR_MESSAGES.get(code, f"{what} でエラーが起きました。") if what == "Bedrock" else f"{what} でエラーが起きました。"
-        return jsonify(error=f"{message}（{code}）"), 502
+        if what == "Bedrock":
+            message = ERROR_MESSAGES.get(code, "Bedrock でエラーが起きました。")
+        else:
+            message = f"{what} でエラーが起きました。"
+        return f"{message}（{code}）", 502
     app.logger.warning("AWS connection error: %s", e)
-    return jsonify(error="AWS に接続できませんでした。aws login をやり直すか、ネットワークを確認してください。"), 502
+    return "AWS に接続できませんでした。aws login をやり直すか、ネットワークを確認してください。", 502
+
+
+def aws_error(e, what):
+    message, status = aws_error_message(e, what)
+    return jsonify(error=message), status
 
 
 def valid_id(conversation_id):
@@ -165,10 +176,21 @@ def delete(conversation_id):
     return jsonify(ok=True)
 
 
+@app.get("/healthz")
+def healthz():
+    """起動確認用（Lambda Web Adapter が NAI の準備ができたかを確かめる）"""
+    return "ok"
+
+
+def ndjson(obj):
+    """1行に1つの JSON を書く形（NDJSON）で、画面に少しずつ送る"""
+    return json.dumps(obj, ensure_ascii=False) + "\n"
+
+
 @app.post("/api/chat")
 @login_required
 def chat():
-    """あなたの発言を受け取り、Claude の回答を返して、両方を保存する"""
+    """あなたの発言を受け取り、Claude の回答を少しずつ（ストリーミングで）返して、最後に保存する"""
     if not config.MODEL_ID:
         return jsonify(error="config.py の MODEL_ID が空です。モデル ID を設定してください。"), 500
 
@@ -195,40 +217,59 @@ def chat():
     history = history_for_model(past)
     history.append({"role": "user", "content": [{"text": text}]})
 
-    try:
-        response = bedrock().converse(
-            modelId=config.MODEL_ID,
-            system=[{"text": config.SYSTEM_PROMPT}],
-            messages=history,
-            inferenceConfig={"maxTokens": config.MAX_TOKENS},
-        )
-    except (BotoCoreError, ClientError) as e:
-        return aws_error(e, "Bedrock")
+    def generate():
+        nonlocal conversation_id
+        parts, usage = [], {}
+        # Claude の回答を、届いた分から順に画面へ送る
+        try:
+            response = bedrock().converse_stream(
+                modelId=config.MODEL_ID,
+                system=[{"text": config.SYSTEM_PROMPT}],
+                messages=history,
+                inferenceConfig={"maxTokens": config.MAX_TOKENS},
+            )
+            for event in response["stream"]:
+                if "contentBlockDelta" in event:
+                    piece = event["contentBlockDelta"]["delta"].get("text", "")
+                    if piece:
+                        parts.append(piece)
+                        yield ndjson({"type": "delta", "text": piece})
+                elif "metadata" in event:
+                    usage = event["metadata"].get("usage", {})
+        except (BotoCoreError, ClientError) as e:
+            message, _ = aws_error_message(e, "Bedrock")
+            yield ndjson({"type": "error", "error": message})
+            return
 
-    blocks = response["output"]["message"]["content"]
-    reply = "".join(b.get("text", "") for b in blocks)
-    usage = response.get("usage", {})
+        reply = "".join(parts)
+        # 回答が全部届いたら、あなたの発言と回答の両方を保存する
+        try:
+            title = None
+            if not conversation_id:
+                conv = store.create_conversation(text, config.MODEL_ID)
+                conversation_id, title = conv["conversation_id"], conv["title"]
+            store.add_exchange(
+                conversation_id, text, reply, config.MODEL_ID,
+                usage.get("inputTokens", 0), usage.get("outputTokens", 0),
+            )
+            store.touch_conversation(conversation_id, config.MODEL_ID)
+        except (BotoCoreError, ClientError) as e:
+            message, _ = aws_error_message(e, "DynamoDB")
+            yield ndjson({"type": "error", "error": "回答は届きましたが、保存に失敗しました。" + message})
+            return
 
-    # 回答がもらえたら、あなたの発言と回答の両方を保存する
-    try:
-        title = None
-        if not conversation_id:
-            conv = store.create_conversation(text, config.MODEL_ID)
-            conversation_id, title = conv["conversation_id"], conv["title"]
-        store.add_exchange(
-            conversation_id, text, reply, config.MODEL_ID,
-            usage.get("inputTokens", 0), usage.get("outputTokens", 0),
-        )
-        store.touch_conversation(conversation_id, config.MODEL_ID)
-    except (BotoCoreError, ClientError) as e:
-        return aws_error(e, "DynamoDB")
+        yield ndjson({
+            "type": "done", "conversation_id": conversation_id, "title": title,
+            "reply_html": to_html(reply), "usage": usage,
+        })
 
-    return jsonify(
-        conversation_id=conversation_id, title=title,
-        reply=reply, reply_html=to_html(reply), usage=usage,
+    return Response(
+        stream_with_context(generate()),
+        mimetype="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 if __name__ == "__main__":
     # 自分の PC だけから開けるように 127.0.0.1 で起動する
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    app.run(host="127.0.0.1", port=5000, debug=True, threaded=True)

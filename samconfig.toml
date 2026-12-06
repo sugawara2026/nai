@@ -5,6 +5,7 @@ stack_name = "nai"
 region = "ap-northeast-1"
 
 [default.deploy.parameters]
+template_file = "template.yaml"
 capabilities = "CAPABILITY_IAM"
 resolve_s3 = true
 s3_prefix = "nai"

@@ -22,7 +22,7 @@ SYSTEM_PROMPT = (
 )
 
 # 1回の回答の最大の長さ（トークン数）
-MAX_TOKENS = 2000
+MAX_TOKENS = 4000
 
 # 1回の会話で送れる発言の最大数と、1つの発言の最大文字数（使いすぎ防止）
 MAX_MESSAGES = 40
