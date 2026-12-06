@@ -1,0 +1,131 @@
+"""NAI の基本テスト（AWS や外部サービスにはつながない）
+
+GitHub Actions で、デプロイの前に毎回動く。1つでも失敗したらデプロイしない。
+"""
+import pytest
+
+import config
+import household
+import knowledge
+import outing
+import tools
+from markdown_render import to_html
+
+
+# ---- 計算の道具 ----
+
+def test_calculator_basic():
+    assert tools.calculate("(1200 * 1.1) + 350") == pytest.approx(1670)
+    assert tools.calculate("sqrt(16) + 2 ** 3") == 12
+    assert tools.calculate("1000×3÷4") == 750
+
+
+@pytest.mark.parametrize("bad", ["__import__('os')", "open('x')", "().__class__", "a + 1"])
+def test_calculator_rejects_code(bad):
+    with pytest.raises(Exception):
+        tools.calculate(bad)
+
+
+# ---- 料金の計算 ----
+
+def test_cost_is_integer_micro_usd():
+    model = config.find_model(config.DEFAULT_MODEL_ID)
+    cost = config.cost_micro_usd(model, 1000, 500)
+    assert isinstance(cost, int) and cost > 0
+    assert config.micro_usd_to_jpy(1_000_000) == config.USD_JPY
+
+
+def test_every_model_has_display_fields():
+    for m in config.MODELS:
+        for key in ("id", "name", "input_usd", "output_usd", "intelligence", "speed", "strengths"):
+            assert key in m, (m.get("name"), key)
+
+
+# ---- 画面に出す Markdown は安全か ----
+
+def test_markdown_escapes_script():
+    html = to_html("こんにちは<script>alert(1)</script>")
+    assert "<script>" not in html
+
+
+def test_markdown_blocks_javascript_links():
+    html = to_html("[押して](javascript:alert(1))")
+    assert "javascript:" not in html
+
+
+# ---- ナレッジ検索 ----
+
+def test_knowledge_finds_relevant_chunk(monkeypatch):
+    monkeypatch.setattr(knowledge.files, "extract_text",
+                        lambda item: "経費精算の締め日は毎月25日です。交通費は翌月払い。" * 3)
+    knowledge._cache.clear()
+    result = knowledge.search("経費精算 締め日", [{"file_id": "f1", "name": "社内規程.txt"}])
+    assert result["results"] and "締め日" in result["results"][0]["excerpt"]
+
+
+# ---- 道具の設定 ----
+
+def test_every_tool_has_spec_and_label():
+    for box in tools.TOOLBOX:
+        for name in box["tools"]:
+            assert name in tools.SPECS, name
+            assert name in tools.LABELS, name
+        assert box["key"] in tools.PROMPT_HINTS, box["key"]
+
+
+def test_tool_not_allowed_is_refused():
+    result, ok = tools.run("calculator", {"expression": "1+1"}, allowed=set())
+    assert not ok and "error" in result
+
+
+# ---- 家計簿 ----
+
+def test_household_dates_and_months():
+    assert household.check_date("2026/12/6") == "2026-12-06"
+    assert household.check_month("2026-12") == "2026-12"
+    with pytest.raises(ValueError):
+        household.check_month("2026-13")
+    with pytest.raises(ValueError):
+        household.check_date("きのう")
+
+
+def test_household_clean_amount_and_category():
+    settings = {"expense": [{"name": "食費", "budget": 0}, {"name": "その他", "budget": 0}], "income": ["給与"]}
+    data = household._clean("2026-12-06", "expense", "1,280円", "謎の分類", "", settings)
+    assert data["amount"] == 1280 and data["category"] == "その他"
+    with pytest.raises(ValueError):
+        household._clean("2026-12-06", "expense", 0, "食費", "", settings)
+
+
+def test_household_summary_with_budget(monkeypatch):
+    settings = {"expense": [{"name": "食費", "budget": 1000}], "income": ["給与"]}
+    entries = [
+        {"kind": "expense", "category": "食費", "amount": 900},
+        {"kind": "income", "category": "給与", "amount": 5000},
+    ]
+    s = household.summary("2026-12", entries=entries, settings=settings)
+    assert (s["expense"], s["income"], s["balance"], s["budget"]) == (900, 5000, 4100, 1000)
+
+
+# ---- お出かけ ----
+
+def test_route_link_is_google_maps():
+    r = outing.route_link("渋谷駅", "新大阪駅")
+    assert r["google_maps"].startswith("https://www.google.com/maps/dir/?api=1")
+
+
+def test_outing_without_keys_returns_error(monkeypatch):
+    monkeypatch.setattr(outing, "_param", lambda name, as_json=False: {} if as_json else "")
+    assert "error" in outing.restaurants("渋谷 焼肉")
+    assert "error" in outing.products("電気ケトル")
+    assert "error" in outing.hotels("大阪 梅田")
+
+
+# ---- 画面 ----
+
+def test_healthz_and_index():
+    import app as nai_app
+    client = nai_app.app.test_client()
+    assert client.get("/healthz").data == b"ok"
+    page = client.get("/")
+    assert page.status_code == 200 and "NAI" in page.get_data(as_text=True)

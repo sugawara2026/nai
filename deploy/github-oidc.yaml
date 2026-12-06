@@ -1,0 +1,89 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  NAI v12 - Lets GitHub Actions (main branch of the NAI repository only) deploy NAI with OIDC.
+  No long-lived AWS keys are stored in GitHub. Deploy this stack once by hand.
+
+# Keep this file ASCII only (AWS CLI on Windows reads it as cp932).
+# Usage (once, in the nai folder):
+#   aws cloudformation deploy --template-file deploy/github-oidc.yaml --stack-name nai-github-oidc
+#     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides GitHubRepo=sugawara2026/nai
+#   aws cloudformation describe-stacks --stack-name nai-github-oidc --query "Stacks[0].Outputs"
+# Register DeployRoleArn as the GitHub secret AWS_DEPLOY_ROLE_ARN.
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Description: owner/repo of the NAI repository
+    Default: sugawara2026/nai
+  CreateOidcProvider:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+    Description: Set "false" if this AWS account already has the GitHub OIDC provider
+  AppStackName:
+    Type: String
+    Default: nai
+    Description: CloudFormation stack name of NAI (roles it creates start with this name)
+
+Conditions:
+  CreateProvider: !Equals [!Ref CreateOidcProvider, "true"]
+
+Resources:
+  # Trust the tokens that GitHub Actions issues
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  # Role for GitHub Actions. Only the main branch of the NAI repository can assume it
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: github-deploy-nai  # must NOT start with the app stack name, so the IAM rule below cannot touch this role
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+      ManagedPolicyArns:
+        # Lambda, DynamoDB, S3, SNS, Cognito, CloudFormation etc. for sam deploy (no IAM)
+        - arn:aws:iam::aws:policy/PowerUserAccess
+      Policies:
+        # IAM only for the roles created by the NAI stack (names start with the stack name)
+        - PolicyName: nai-app-roles-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:PassRole
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:UpdateAssumeRolePolicy
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/${AppStackName}-*"
+
+Outputs:
+  DeployRoleArn:
+    Description: Register this as the GitHub secret AWS_DEPLOY_ROLE_ARN
+    Value: !GetAtt DeployRole.Arn

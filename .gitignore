@@ -227,3 +227,6 @@ __marimo__/
 
 # NAI build output
 .build/
+
+# 手で試したときの出力（例：aws lambda invoke の結果）
+*-out.json
