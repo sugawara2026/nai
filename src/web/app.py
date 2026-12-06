@@ -23,6 +23,7 @@ import butler
 import config
 import files
 import household
+import outing
 import projects
 import router
 import skills
@@ -570,8 +571,9 @@ BUTLER_AGENT = {
     "description": "天気・電車の遅れ・ニュースなど、毎日の暮らしの情報を調べて教えてくれる執事",
     "instructions": "あなたは主人に仕える、有能で礼儀正しい執事です。丁寧語で、結論を先に、簡潔にお答えします。"
                     "天気・電車・ニュースなど、今の情報は必ず道具で確かめてからお答えください。"
-                    "家計簿の記帳と、支出のご相談も承ります。",
-    "tools": ["datetime", "calc", "weather", "news", "train", "household"],
+                    "家計簿の記帳と、支出のご相談も承ります。"
+                    "お店・商品・ホテル探しや出張の手配のお手伝いもいたしますが、予約や購入は主人ご自身にお願いします。",
+    "tools": ["datetime", "calc", "weather", "news", "train", "household", "gourmet", "shopping", "travel"],
 }
 
 
@@ -585,6 +587,11 @@ def butler_get():
         return aws_error(e, "DynamoDB")
     settings["odpt_ready"] = butler.odpt_ready()
     settings["email_ready"] = bool(butler.TOPIC_ARN)
+    settings["keys"] = outing.status()
+    try:
+        settings["trips"] = outing.list_trips()
+    except (BotoCoreError, ClientError):
+        settings["trips"] = []
     return jsonify(settings)
 
 
@@ -659,6 +666,31 @@ def butler_briefing():
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "Bedrock/SNS")
     return jsonify(text=text, emailed=emailed, cost_jpy=jpy(cost))
+
+
+# ---- 出張の予定（v11） ----
+
+@app.post("/api/trips")
+@login_required
+def trip_add():
+    d = request.get_json(silent=True) or {}
+    try:
+        trip = outing.add_trip(d.get("start"), d.get("end"), d.get("area_name"), d.get("place"), d.get("note"))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(trip=trip, trips=outing.list_trips())
+
+
+@app.delete("/api/trips/<trip_id>")
+@login_required
+def trip_delete(trip_id):
+    try:
+        outing.delete_trip(trip_id)
+        return jsonify(trips=outing.list_trips())
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
 
 
 # ---- 家計簿（v10） ----

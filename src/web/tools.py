@@ -9,6 +9,9 @@ NAI はここにある関数でそれを実行し、結果を AI に返す。
   datetime : 日時の取得       → get_datetime
   weather / news / train : バトラーの情報（v9）
   household: 家計簿           → add_household_entry, get_household_summary, list_household_entries（v10）
+  gourmet  : グルメ           → search_restaurants（v11）
+  shopping : 買い物           → search_products（v11）
+  travel   : 出張・お出かけ   → search_hotels, make_route_link, add_trip, list_trips, delete_trip（v11）
 """
 import ast
 import math
@@ -19,6 +22,7 @@ import butler
 import files
 import household
 import knowledge
+import outing
 
 JST = timezone(timedelta(hours=9))
 MAX_READ_CHARS = 20000  # 1回に読むファイルの最大文字数
@@ -67,6 +71,24 @@ TOOLBOX = [
         "description": "家計簿に収入・支出を記録し、月の合計や予算との比較、記録の一覧を調べる",
         "tools": ["add_household_entry", "get_household_summary", "list_household_entries"],
     },
+    {
+        "key": "gourmet",
+        "label": "グルメ",
+        "description": "ホットペッパーで、場所・料理・条件からお店を探す（キーの登録が必要）",
+        "tools": ["search_restaurants"],
+    },
+    {
+        "key": "shopping",
+        "label": "買い物",
+        "description": "楽天市場で商品を探して、値段・レビュー・送料を比べる（キーの登録が必要。購入はしない）",
+        "tools": ["search_products"],
+    },
+    {
+        "key": "travel",
+        "label": "出張・お出かけ",
+        "description": "出張の予定の登録、楽天トラベルでホテル探し、Google マップの経路のリンク作り",
+        "tools": ["search_hotels", "make_route_link", "add_trip", "list_trips", "delete_trip"],
+    },
 ]
 TOOLBOX_KEYS = [t["key"] for t in TOOLBOX]
 
@@ -86,6 +108,16 @@ PROMPT_HINTS = {
                  "記録した日付・分類・金額を一言で伝えてください。日付の指定がなければ今日になります。"
                  "金額がわからないときは記録せずに聞き返してください。"
                  "支出や予算について聞かれたら、get_household_summary や list_household_entries で確かめてから答えてください。",
+    "gourmet": "お店を聞かれたら search_restaurants で探し、候補を3〜5件、店名・ジャンル・予算・アクセスとリンクを添えて紹介してください。"
+               "予約はできないので、リンク先で予約するよう案内してください。"
+               "ホットペッパーの情報を使ったら、最後に「Powered by ホットペッパーグルメ Webサービス」と書いてください。",
+    "shopping": "商品を聞かれたら search_products で探し（必要なら並び順を変えて何回か）、値段・レビュー・送料・ポイントを表で比べて、"
+                "おすすめを理由つきで答えてください。購入はできないので、リンク先で買うよう案内してください。"
+                "楽天の情報を使ったら、最後に「Supported by Rakuten Developers」と書いてください。",
+    "travel": "出張の予定を言われたら add_trip で登録してください（日付は get_datetime で確かめる）。"
+              "ホテルは search_hotels、経路は make_route_link でリンクを作り、行き先の天気は get_weather で調べてください。"
+              "予約はできないので、リンク先で予約するよう案内してください。"
+              "楽天トラベルの情報を使ったら、最後に「Supported by Rakuten Developers」と書いてください。",
 }
 
 # 画面に「〇〇を使っています」と出すときの名前
@@ -102,6 +134,13 @@ LABELS = {
     "add_household_entry": "家計簿に記録",
     "get_household_summary": "家計簿の集計",
     "list_household_entries": "家計簿の一覧",
+    "search_restaurants": "お店探し",
+    "search_products": "商品探し",
+    "search_hotels": "ホテル探し",
+    "make_route_link": "経路のリンク",
+    "add_trip": "出張の登録",
+    "list_trips": "出張の予定",
+    "delete_trip": "出張の取り消し",
 }
 
 # AI に見せる道具の説明（Bedrock の toolSpec の形）
@@ -196,6 +235,92 @@ SPECS = {
                 "month": {"type": "string", "description": "月 YYYY-MM。省略すると今月"},
                 "category": {"type": "string", "description": "この分類だけにする（省略するとすべて）"},
             },
+        }},
+    },
+    "search_restaurants": {
+        "name": "search_restaurants",
+        "description": "ホットペッパーグルメで飲食店を探す。店名・ジャンル・予算・アクセス・営業時間・個室の有無・リンクを返す。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "description": "場所と料理などをスペース区切りで（例：新宿 焼き鳥、梅田 イタリアン 女子会）"},
+                "count": {"type": "integer", "description": "件数（1〜20、既定 10）"},
+                "private_room": {"type": "boolean", "description": "個室ありに絞る"},
+                "lunch": {"type": "boolean", "description": "ランチありに絞る"},
+            },
+            "required": ["keyword"],
+        }},
+    },
+    "search_products": {
+        "name": "search_products",
+        "description": "楽天市場で商品を探す。商品名・価格・ショップ・レビュー平均と件数・ポイント倍率・送料無料か・リンクを返す。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "description": "商品のキーワード（例：電気ケトル 1L）"},
+                "sort": {"type": "string", "enum": list(outing.ITEM_SORTS),
+                         "description": "並び順: standard=おすすめ, price_asc=安い順, price_desc=高い順, "
+                                        "review_count=レビュー件数順, review_average=レビュー評価順"},
+                "min_price": {"type": "integer", "description": "最低価格（円）"},
+                "max_price": {"type": "integer", "description": "最高価格（円）"},
+                "hits": {"type": "integer", "description": "件数（1〜30、既定 10）"},
+            },
+            "required": ["keyword"],
+        }},
+    },
+    "search_hotels": {
+        "name": "search_hotels",
+        "description": "楽天トラベルでホテル・旅館を探す。施設名・最安料金の目安・レビュー・最寄駅・アクセス・リンクを返す。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "description": "場所や駅名、施設名（例：大阪 梅田、名古屋駅）"},
+                "sort": {"type": "string", "enum": ["standard", "price_asc"], "description": "standard=おすすめ, price_asc=安い順"},
+                "hits": {"type": "integer", "description": "件数（1〜30、既定 10）"},
+            },
+            "required": ["keyword"],
+        }},
+    },
+    "make_route_link": {
+        "name": "make_route_link",
+        "description": "電車での経路を調べる Google マップのリンクを作る（時刻表の検索はしない）。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string", "description": "出発地（例：渋谷駅）"},
+                "destination": {"type": "string", "description": "目的地（例：新大阪駅）"},
+                "arrive_by": {"type": "string", "description": "着きたい時刻（例：10:00）。省略可"},
+            },
+            "required": ["origin", "destination"],
+        }},
+    },
+    "add_trip": {
+        "name": "add_trip",
+        "description": "出張の予定を登録する。登録すると、出発の前日と当日の毎朝のお知らせで、行き先の天気を伝える。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "出発日 YYYY-MM-DD"},
+                "end": {"type": "string", "description": "帰着日 YYYY-MM-DD（日帰りなら出発日と同じ）"},
+                "area_name": {"type": "string", "description": "行き先の都道府県（例：大阪府）"},
+                "place": {"type": "string", "description": "行き先の詳しい場所（例：梅田、新大阪）"},
+                "note": {"type": "string", "description": "メモ（用件、訪問先など）"},
+            },
+            "required": ["start", "area_name"],
+        }},
+    },
+    "list_trips": {
+        "name": "list_trips",
+        "description": "これからの出張の予定（帰着日が今日以降）を返す。",
+        "inputSchema": {"json": {"type": "object", "properties": {}}},
+    },
+    "delete_trip": {
+        "name": "delete_trip",
+        "description": "出張の予定を取り消す。trip_id は list_trips で調べる。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"trip_id": {"type": "string", "description": "取り消す予定の ID"}},
+            "required": ["trip_id"],
         }},
     },
     "get_datetime": {
@@ -300,6 +425,28 @@ def run(name, args, allowed, context=None):
             if args.get("category"):
                 entries = [e for e in entries if e["category"] == args["category"]]
             return {"entries": entries[-200:], "count": len(entries)}, True
+        if name == "search_restaurants":
+            r = outing.restaurants(args.get("keyword"), args.get("count", 10),
+                                   bool(args.get("private_room")), bool(args.get("lunch")))
+            return r, "error" not in r
+        if name == "search_products":
+            r = outing.products(args.get("keyword"), args.get("sort", "standard"),
+                                args.get("min_price"), args.get("max_price"), args.get("hits", 10))
+            return r, "error" not in r
+        if name == "search_hotels":
+            r = outing.hotels(args.get("keyword"), args.get("sort", "standard"), args.get("hits", 10))
+            return r, "error" not in r
+        if name == "make_route_link":
+            r = outing.route_link(args.get("origin"), args.get("destination"), args.get("arrive_by", ""))
+            return r, "error" not in r
+        if name == "add_trip":
+            return {"registered": outing.add_trip(args.get("start"), args.get("end"), args.get("area_name"),
+                                                  args.get("place", ""), args.get("note", ""))}, True
+        if name == "list_trips":
+            return {"trips": outing.list_trips()}, True
+        if name == "delete_trip":
+            ok = outing.delete_trip(str(args.get("trip_id", "")))
+            return ({"deleted": True}, True) if ok else ({"error": "その予定は見つかりません。"}, False)
         if name == "get_datetime":
             now = datetime.now(JST)
             return {

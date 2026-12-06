@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v10 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, household budget, model switching and usage display
+Description: NAI v11 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, agents with tools, skills, knowledge, auto routing, butler, household budget, outings and shopping, model switching and usage display
 
 Globals:
   Function:

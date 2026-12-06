@@ -161,6 +161,16 @@
     #hlist .src { color: #a8a29e; font-size: 11px; }
     #hlist .none { text-align: center; color: #a8a29e; padding: 20px; }
     @media (max-width: 760px) { #hbars { grid-template-columns: 70px 1fr 110px; } }
+    /* 出張の予定（バトラー設定の中） */
+    #btrips { list-style: none; margin: 4px 0; padding: 0; font-size: 13px; }
+    #btrips li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid #f5f5f4; }
+    #btrips li span { flex: 1; }
+    #btrips li button { border: none; background: none; cursor: pointer; }
+    #btripform { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #btripform input, #btripform select { padding: 5px 6px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 13px; }
+    #btripform input[type=text] { width: auto; flex: 1; min-width: 100px; }
+    #btripform button { padding: 5px 10px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .credit { max-width: 760px; margin: 6px auto 0; font-size: 10px; color: #a8a29e; text-align: right; }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
       flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
@@ -316,6 +326,7 @@
           <textarea id="input" placeholder="メッセージを入力（Enter で送信、Shift + Enter で改行）"></textarea>
           <button id="send" type="submit">送信</button>
         </form>
+        <div class="credit">Powered by ホットペッパーグルメ Webサービス ／ Supported by Rakuten Developers</div>
       </footer>
     </div>
   </div>
@@ -401,6 +412,15 @@
         <input type="time" id="btime" value="06:30">
       </div>
       <p class="hint2" id="bmail"></p>
+      <label>出張の予定（出発の前日と当日の朝、行き先の天気をお知らせします）</label>
+      <ul id="btrips"></ul>
+      <div id="btripform">
+        <input type="date" id="tstart" title="出発日">〜<input type="date" id="tend" title="帰着日">
+        <select id="tarea" title="行き先（都道府県）"></select>
+        <input type="text" id="tplace" maxlength="50" placeholder="場所・用件（例：梅田 A社訪問）">
+        <button type="button" id="taddbtn">追加</button>
+      </div>
+      <p class="hint2" id="bkeys"></p>
       <div class="dlg-buttons">
         <button type="button" id="bnow" style="margin-right:auto">今すぐお知らせを作る</button>
         <button type="button" id="bcancel">キャンセル</button>
@@ -955,6 +975,17 @@
       ml.textContent = st.email_ready
         ? "メールは SNS に登録したアドレスに届きます（登録の確認メールの承認が必要です）"
         : "※ メールの送り先が未設定です";
+      renderTrips(st.trips || []);
+      const k = st.keys || {};
+      document.getElementById("bkeys").textContent =
+        "お店探し（ホットペッパー）：" + (k.hotpepper ? "✓ 使えます" : "キー未登録")
+        + "　／　商品・ホテル探し（楽天）：" + (k.rakuten ? "✓ 使えます" : "キー未登録");
+      const tday = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+      document.getElementById("tstart").value = tday;
+      document.getElementById("tend").value = tday;
+      document.getElementById("tplace").value = "";
+      const tarea = document.getElementById("tarea");
+      tarea.innerHTML = "";
       bdlg.showModal();
       try {
         const list = (await api("GET", "/api/butler/areas")).areas;
@@ -963,11 +994,52 @@
           const o = document.createElement("option");
           o.value = a.code; o.textContent = a.name;
           sel.appendChild(o);
+          const o2 = document.createElement("option");
+          o2.value = o2.textContent = a.name;
+          tarea.appendChild(o2);
         }
         sel.value = st.area_code;
+        tarea.value = st.area_name;
       } catch (err) { sel.innerHTML = "<option>" + err.message + "</option>"; }
     });
     document.getElementById("bcancel").addEventListener("click", () => bdlg.close());
+    function renderTrips(trips) {
+      const ul = document.getElementById("btrips");
+      ul.innerHTML = "";
+      if (!trips.length) {
+        const li = document.createElement("li");
+        li.innerHTML = '<span class="hint2">予定はありません（チャットでバトラーに「来週水曜に大阪出張」と伝えても登録できます）</span>';
+        ul.appendChild(li);
+        return;
+      }
+      for (const t of trips) {
+        const li = document.createElement("li");
+        const span = document.createElement("span");
+        const d = (x) => x.slice(5).replace("-", "/");
+        span.textContent = "🧳 " + d(t.start) + (t.end !== t.start ? "〜" + d(t.end) : "") + "　" + t.area_name
+          + (t.place ? "　" + t.place : "") + (t.note ? "（" + t.note + "）" : "");
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "取り消す";
+        del.addEventListener("click", async () => {
+          if (!confirm("この出張の予定を取り消しますか？")) return;
+          try { renderTrips((await api("DELETE", "/api/trips/" + t.id)).trips); } catch (err) { alert(err.message); }
+        });
+        li.append(span, del);
+        ul.appendChild(li);
+      }
+    }
+    document.getElementById("taddbtn").addEventListener("click", async () => {
+      try {
+        const r = await api("POST", "/api/trips", {
+          start: document.getElementById("tstart").value,
+          end: document.getElementById("tend").value,
+          area_name: document.getElementById("tarea").value,
+          place: document.getElementById("tplace").value,
+        });
+        renderTrips(r.trips);
+        document.getElementById("tplace").value = "";
+      } catch (err) { alert(err.message); }
+    });
     document.getElementById("bform").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
