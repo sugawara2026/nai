@@ -60,6 +60,33 @@
     }
     #convs .ops button:hover { background: #d6d3d1; color: #1c1917; }
     .side-empty { color: #a8a29e; font-size: 13px; padding: 8px 10px; }
+    .proj { display: flex; gap: 4px; padding: 0 12px 8px; }
+    .proj select {
+      flex: 1; min-width: 0; padding: 6px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; font-size: 13px; font-family: inherit;
+    }
+    .proj button {
+      padding: 4px 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; cursor: pointer;
+    }
+    .proj button:disabled { opacity: .4; cursor: default; }
+    dialog {
+      border: none; border-radius: 12px; padding: 20px; width: min(560px, 92vw);
+      box-shadow: 0 10px 40px rgba(0,0,0,.25); font-family: inherit;
+    }
+    dialog h2 { margin: 0 0 12px; font-size: 18px; }
+    dialog label { display: block; font-size: 13px; color: #57534e; margin: 12px 0 4px; }
+    dialog input[type=text], dialog textarea {
+      width: 100%; padding: 8px 10px; border: 1px solid #d6d3d1; border-radius: 8px;
+      font-size: 14px; font-family: inherit;
+    }
+    dialog textarea { height: 140px; resize: vertical; }
+    #pfiles { max-height: 160px; overflow-y: auto; border: 1px solid #e7e5e4; border-radius: 8px; padding: 6px 10px; }
+    #pfiles label { display: flex; gap: 6px; align-items: center; margin: 4px 0; color: #1c1917; font-size: 13px; }
+    .dlg-buttons { display: flex; gap: 8px; margin-top: 16px; }
+    .dlg-buttons button { padding: 8px 16px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .dlg-buttons .primary { background: #1d4ed8; color: #fff; border: none; }
+    .dlg-buttons .danger { color: #b91c1c; margin-right: auto; }
+    .hint2 { font-size: 12px; color: #a8a29e; margin-top: 4px; }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
       flex: 1; padding: 6px; border: 1px solid #d6d3d1; border-radius: 8px;
@@ -133,7 +160,8 @@
     .thinking .bubble { color: #78716c; }
     .empty { text-align: center; color: #a8a29e; margin-top: 20vh; }
     footer { background: #fff; border-top: 1px solid #e7e5e4; padding: 12px 16px; }
-    form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
+    #form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
+    #pform { display: block; }
     textarea {
       flex: 1; resize: none; height: 64px; padding: 10px 12px; font-size: 15px;
       border: 1px solid #d6d3d1; border-radius: 10px; font-family: inherit;
@@ -175,11 +203,16 @@
     <span id="u-month">今月の使用料：読み込み中…</span>
     <span id="u-bill"></span>
     <span id="u-conv"></span>
+    <span id="u-proj"></span>
   </div>
 
   <div class="app">
     <aside>
       <div class="side-top"><button id="new" type="button">＋ 新しい会話</button></div>
+      <div class="proj">
+        <select id="project" title="プロジェクト"></select>
+        <button type="button" id="projedit" title="プロジェクトの設定" disabled>⚙</button>
+      </div>
       <div class="tabs">
         <button type="button" id="tab-convs" class="on">会話</button>
         <button type="button" id="tab-files">ファイル</button>
@@ -202,6 +235,25 @@
       </footer>
     </div>
   </div>
+
+  <dialog id="pdlg">
+    <form method="dialog" id="pform">
+      <h2 id="ptitle">プロジェクト</h2>
+      <label for="pname">名前</label>
+      <input type="text" id="pname" maxlength="50" required>
+      <label for="pinst">指示文（このプロジェクトの会話すべてで、AI に伝える内容）</label>
+      <textarea id="pinst" maxlength="4000"
+        placeholder="例：私は転職活動中です。応募書類の添削では、具体的な改善案を箇条書きで出してください。"></textarea>
+      <label>参考ファイル（5件まで。「ファイル」タブでアップロードしたものから選ぶ）</label>
+      <div id="pfiles"></div>
+      <p class="hint2">参考ファイルは、このプロジェクトの会話で毎回 AI に渡されます（その分の料金がかかります）。</p>
+      <div class="dlg-buttons">
+        <button type="button" class="danger" id="pdelete">削除</button>
+        <button type="button" id="pcancel">キャンセル</button>
+        <button type="submit" class="primary" id="psave">保存</button>
+      </div>
+    </form>
+  </dialog>
 
   <script>
     const MODELS = {{ models|tojson }};
@@ -278,6 +330,124 @@
       }
       row.after(meta);
     }
+
+    // ---- プロジェクト ----
+    let projectsCache = [];
+    const projSel = document.getElementById("project");
+    const projEdit = document.getElementById("projedit");
+    const pdlg = document.getElementById("pdlg");
+    let editing = null;  // 編集中のプロジェクト（新規なら null）
+
+    function currentProject() {
+      const v = projSel.value;
+      return v && v !== "__new" ? v : null;
+    }
+    function showProjectLabel(pid) {
+      const p = projectsCache.find((x) => x.id === pid);
+      document.getElementById("u-proj").textContent = p ? "📁 " + p.name : "";
+    }
+    async function loadProjects(selectId) {
+      try {
+        const data = await api("GET", "/api/projects");
+        projectsCache = data.projects;
+      } catch (err) {
+        projectsCache = [];
+      }
+      projSel.innerHTML = "";
+      const all = document.createElement("option");
+      all.value = ""; all.textContent = "すべての会話";
+      projSel.appendChild(all);
+      for (const p of projectsCache) {
+        const o = document.createElement("option");
+        o.value = p.id; o.textContent = "📁 " + p.name;
+        projSel.appendChild(o);
+      }
+      const add = document.createElement("option");
+      add.value = "__new"; add.textContent = "＋ 新しいプロジェクト…";
+      projSel.appendChild(add);
+      projSel.value = projectsCache.some((p) => p.id === selectId) ? selectId : "";
+      projSel.dataset.prev = projSel.value;
+      projEdit.disabled = !currentProject();
+    }
+    projSel.addEventListener("change", () => {
+      if (projSel.value === "__new") {
+        projSel.value = projSel.dataset.prev || "";
+        openProjectDialog(null);
+        return;
+      }
+      projSel.dataset.prev = projSel.value;
+      projEdit.disabled = !currentProject();
+      newConv();
+      loadList();
+    });
+    projEdit.addEventListener("click", () => {
+      const p = projectsCache.find((x) => x.id === currentProject());
+      if (p) openProjectDialog(p);
+    });
+
+    async function openProjectDialog(p) {
+      editing = p;
+      document.getElementById("ptitle").textContent = p ? "プロジェクトの設定" : "新しいプロジェクト";
+      document.getElementById("pname").value = p ? p.name : "";
+      document.getElementById("pinst").value = p ? p.instructions : "";
+      document.getElementById("pdelete").style.display = p ? "" : "none";
+      const box = document.getElementById("pfiles");
+      box.textContent = "読み込み中…";
+      pdlg.showModal();
+      let list = [];
+      try { list = (await api("GET", "/api/files")).files; } catch (err) { box.textContent = err.message; return; }
+      box.innerHTML = "";
+      if (list.length === 0) box.textContent = "まだファイルはありません（左の「ファイル」タブや 📎 でアップロードできます）";
+      const chosen = new Set(p ? p.file_ids : []);
+      for (const f of list) {
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = f.id; cb.checked = chosen.has(f.id);
+        cb.onchange = () => {
+          if (box.querySelectorAll("input:checked").length > 5) { cb.checked = false; alert("参考ファイルは 5 件までです。"); }
+        };
+        const span = document.createElement("span");
+        span.textContent = f.name + "（" + sizeText(f.size) + "）";
+        label.append(cb, span);
+        box.appendChild(label);
+      }
+    }
+    document.getElementById("pcancel").addEventListener("click", () => pdlg.close());
+    document.getElementById("pform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById("pname").value.trim(),
+        instructions: document.getElementById("pinst").value.trim(),
+        file_ids: Array.from(document.querySelectorAll("#pfiles input:checked")).map((c) => c.value),
+      };
+      try {
+        let id;
+        if (editing) {
+          await api("PATCH", "/api/projects/" + editing.id, body);
+          id = editing.id;
+        } else {
+          id = (await api("POST", "/api/projects", body)).project.id;
+        }
+        pdlg.close();
+        await loadProjects(id);
+        if (!editing) { newConv(); loadList(); } else { showProjectLabel(currentProject()); }
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+    document.getElementById("pdelete").addEventListener("click", async () => {
+      if (!editing) return;
+      if (!confirm("プロジェクト「" + editing.name + "」を削除しますか？\n中の会話は消えずに「すべての会話」に残ります。")) return;
+      try {
+        await api("DELETE", "/api/projects/" + editing.id);
+        pdlg.close();
+        await loadProjects("");
+        newConv();
+        loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
 
     // ---- ファイル ----
     let attachments = [];  // 次の発言に添付するファイル [{id, name}]
@@ -458,7 +628,8 @@
     async function loadList() {
       let data;
       try {
-        data = await api("GET", "/api/conversations");
+        const pid = currentProject();
+        data = await api("GET", "/api/conversations" + (pid ? "?project_id=" + pid : ""));
       } catch (err) {
         convs.innerHTML = "";
         const li = document.createElement("li");
@@ -518,6 +689,7 @@
         setModel(data.model_id);
         convTotal = data.total_jpy || 0;
         showConvTotal();
+        showProjectLabel(data.project_id);
       } catch (err) {
         list.innerHTML = "";
         addBubble("error", err.message);
@@ -539,6 +711,7 @@
       currentId = null;
       convTotal = 0;
       showConvTotal();
+      showProjectLabel(currentProject());
       setModel(DEFAULT_MODEL);
       showEmpty();
       markActive();
@@ -584,6 +757,7 @@
           body: JSON.stringify({
             conversation_id: currentId, text: text, model_id: modelSel.value,
             file_ids: sending.map((a) => a.id),
+            project_id: currentId ? null : currentProject(),
           }),
         });
         // 回答が始まる前のエラー（ログイン切れ、入力の誤りなど）
@@ -684,7 +858,7 @@
     });
 
     showEmpty();
-    loadList();
+    loadProjects("").then(loadList);
     loadUsage();
     input.focus();
   </script>

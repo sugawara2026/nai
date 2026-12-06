@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v5 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, model switching and usage display
+Description: NAI v6 - Flask chat app on Lambda (streaming) with Cognito, DynamoDB, S3 files, projects, model switching and usage display
 
 Globals:
   Function:
@@ -36,6 +36,7 @@ Resources:
           NAI_MESSAGES_TABLE: !Ref MessagesTable
           NAI_USAGE_TABLE: !Ref UsageTable
           NAI_FILES_TABLE: !Ref FilesTable
+          NAI_PROJECTS_TABLE: !Ref ProjectsTable
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
         # Claude（Bedrock）を呼び出す権限
@@ -59,6 +60,8 @@ Resources:
             TableName: !Ref UsageTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FilesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProjectsTable
         # ファイルの保存先（S3）を読み書きする権限
         - S3CrudPolicy:
             BucketName: !Sub "nai-files-${AWS::AccountId}"
@@ -152,6 +155,21 @@ Resources:
           AttributeType: S
       KeySchema:
         - AttributeName: file_id
+          KeyType: HASH
+
+  # プロジェクト（名前・指示文・参考ファイル）
+  ProjectsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-projects
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: project_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: project_id
           KeyType: HASH
 
   # ファイルの保存先（S3）。インターネットからは直接見られないようにする

@@ -20,6 +20,7 @@ from flask import (
 
 import config
 import files
+import projects
 import store
 from auth import auth_enabled, bp as auth_bp, login_required
 from markdown_render import to_html
@@ -87,35 +88,71 @@ def jpy(micro):
     return round(config.micro_usd_to_jpy(micro), 2)
 
 
-def user_content(text, file_items):
-    """あなたの発言を Claude に渡す形にする（添付ファイルがあれば、文章の前に付ける）"""
-    blocks = [files.content_block(f, i + 1) for i, f in enumerate(file_items)]
-    blocks.append({"text": text})
-    return blocks
+# 1回の問い合わせで Claude に渡せるファイルの上限（超えた分は古いものから省略する）
+MAX_DOCUMENTS_PER_REQUEST = 5
+MAX_IMAGES_PER_REQUEST = 20
 
 
-def history_for_model(items):
-    """保存されている発言を、Claude に送る形にする（新しい方から最大 MAX_MESSAGES 件）
+def build_messages(past, text, attached, project_files):
+    """Claude に送る会話を組み立てる
 
-    前に添付したファイルも、もう一度いっしょに渡す（続けて質問しても内容を踏まえて答えられるように）。
+    - これまでの発言（新しい方から最大 MAX_MESSAGES 件）。前に添付したファイルも、もう一度渡す
+    - 今回の発言。プロジェクトの参考ファイルと、今回の添付ファイルを、文章の前に付ける
+    - ファイルの数が上限を超えたら、古い発言のファイルから省略する
     """
-    items = items[-config.MAX_MESSAGES:]
+    items = past[-config.MAX_MESSAGES:]
     while items and items[0]["role"] != "user":
         items = items[1:]  # Claude には、あなたの発言から始まる形で渡す必要がある
-    history = []
+
+    # まずは「どのファイルを付けるか」だけを並べる（中身はあとで、必要な分だけ S3 から読む）
+    plan = []
     for m in items:
         if m["role"] == "user" and m.get("file_ids"):
-            found, missing = [], []
-            for fid in m["file_ids"]:
-                item = files.get(fid)
-                (found if item else missing).append(item or fid)
-            text = m["text"]
-            if missing:
-                text += f"\n\n（添付ファイル {len(missing)} 件は削除されたため、読めません）"
-            history.append({"role": "user", "content": user_content(text, found)})
+            found = [f for f in (files.get(fid) for fid in m["file_ids"]) if f]
+            note = ""
+            if len(found) < len(m["file_ids"]):
+                note = f"\n\n（添付ファイル {len(m['file_ids']) - len(found)} 件は削除されたため、読めません）"
+            plan.append(("user", found, m["text"] + note))
         else:
-            history.append({"role": m["role"], "content": [{"text": m["text"]}]})
-    return history
+            plan.append((m["role"], [], m["text"]))
+    plan.append(("user", list(project_files) + list(attached), text))
+
+    # 新しい発言から順に数えて、上限を超えたファイルは「省略しました」という文に置き換える
+    docs = images = 0
+    keep = set()
+    for i in range(len(plan) - 1, -1, -1):
+        for f in plan[i][1]:
+            kind = files.ALLOWED[f["ext"]][0]
+            if kind == "image" and images < MAX_IMAGES_PER_REQUEST:
+                images += 1
+                keep.add((i, f["file_id"]))
+            elif kind == "document" and docs < MAX_DOCUMENTS_PER_REQUEST:
+                docs += 1
+                keep.add((i, f["file_id"]))
+
+    # 実際に Claude に送る形にする（文書の名前は、1回の問い合わせの中で重ならないよう通し番号にする）
+    messages, number = [], 0
+    for i, (role, file_items, body) in enumerate(plan):
+        blocks, skipped = [], []
+        for f in file_items:
+            if (i, f["file_id"]) in keep:
+                number += 1
+                blocks.append(files.content_block(f, number))
+            else:
+                skipped.append(f["name"])
+        if skipped:
+            body += "\n\n（ファイル「" + "」「".join(skipped) + "」は、数の上限のため省略しました）"
+        blocks.append({"text": body})
+        messages.append({"role": role, "content": blocks})
+    return messages
+
+
+def system_prompt(project):
+    """AI への指示。プロジェクトの会話なら、プロジェクトの指示文も足す"""
+    prompt = config.SYSTEM_PROMPT
+    if project and project.get("instructions", "").strip():
+        prompt += "\n\n# このプロジェクトでの指示\n" + project["instructions"].strip()
+    return prompt
 
 
 # Bedrock のエラーを、わかりやすい日本語に置き換える表
@@ -160,7 +197,10 @@ def valid_id(conversation_id):
 def conversations():
     """会話の一覧"""
     try:
-        return jsonify(conversations=store.list_conversations())
+        project_id = request.args.get("project_id") or None
+        if project_id is not None and not valid_id(project_id):
+            abort(400)
+        return jsonify(conversations=store.list_conversations(project_id))
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
 
@@ -195,6 +235,7 @@ def conversation(conversation_id):
     return jsonify(
         id=conversation_id, title=conv.get("title", ""), messages=messages,
         model_id=conv.get("model_id", ""), total_jpy=jpy(int(conv.get("cost_micro_usd", 0))),
+        project_id=conv.get("project_id"),
     )
 
 
@@ -226,6 +267,78 @@ def delete(conversation_id):
         abort(404)
     try:
         store.delete_conversation(conversation_id)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(ok=True)
+
+
+def check_project_input(data):
+    """プロジェクトの入力をチェックする。(名前, 指示文, ファイルID の一覧, エラー文) を返す"""
+    name = (data.get("name") or "").strip()
+    instructions = (data.get("instructions") or "").strip()
+    file_ids = data.get("file_ids") or []
+    if not name or len(name) > projects.MAX_NAME:
+        return None, None, None, f"名前は1〜{projects.MAX_NAME}文字で入力してください。"
+    if len(instructions) > projects.MAX_INSTRUCTIONS:
+        return None, None, None, f"指示文は {projects.MAX_INSTRUCTIONS} 文字までです。"
+    if not isinstance(file_ids, list) or len(file_ids) > projects.MAX_FILES \
+            or not all(valid_id(f) for f in file_ids):
+        return None, None, None, f"参考ファイルは {projects.MAX_FILES} 件までです。"
+    return name, instructions, list(dict.fromkeys(file_ids)), None
+
+
+@app.get("/api/projects")
+@login_required
+def project_list():
+    """プロジェクトの一覧（名前順）"""
+    try:
+        return jsonify(projects=projects.list_all())
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+
+@app.post("/api/projects")
+@login_required
+def project_create():
+    """プロジェクトを作る"""
+    name, instructions, file_ids, problem = check_project_input(request.get_json(silent=True) or {})
+    if problem:
+        return jsonify(error=problem), 400
+    try:
+        return jsonify(project=projects.create(name, instructions, file_ids))
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+
+@app.patch("/api/projects/<project_id>")
+@login_required
+def project_update(project_id):
+    """プロジェクトの名前・指示文・参考ファイルを変える"""
+    if not valid_id(project_id):
+        abort(404)
+    name, instructions, file_ids, problem = check_project_input(request.get_json(silent=True) or {})
+    if problem:
+        return jsonify(error=problem), 400
+    try:
+        projects.update(project_id, name, instructions, file_ids)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return jsonify(error="プロジェクトが見つかりません。削除された可能性があります。"), 404
+        return aws_error(e, "DynamoDB")
+    except BotoCoreError as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(ok=True)
+
+
+@app.delete("/api/projects/<project_id>")
+@login_required
+def project_delete(project_id):
+    """プロジェクトを削除する（中の会話は消さず、「プロジェクトなし」に戻す）"""
+    if not valid_id(project_id):
+        abort(404)
+    try:
+        store.clear_project(project_id)
+        projects.delete(project_id)
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
     return jsonify(ok=True)
@@ -360,22 +473,30 @@ def chat():
     if not isinstance(file_ids, list) or len(file_ids) > files.MAX_FILES_PER_MESSAGE \
             or not all(valid_id(f) for f in file_ids):
         return jsonify(error=f"添付できるファイルは {files.MAX_FILES_PER_MESSAGE} 件までです。"), 400
+    project_id = data.get("project_id")  # 新しい会話を、このプロジェクトに入れる
+    if project_id is not None and not valid_id(project_id):
+        return jsonify(error="プロジェクトの指定が正しくありません。"), 400
 
     # これまでの会話を読み込む（新しい会話なら空）
     try:
         past = []
         if conversation_id:
-            if not store.get_conversation(conversation_id):
+            conv = store.get_conversation(conversation_id)
+            if not conv:
                 return jsonify(error="会話が見つかりません。削除された可能性があります。"), 404
+            project_id = conv.get("project_id")  # 続きの会話は、会話が入っているプロジェクトを使う
             past = store.get_messages(conversation_id)
+        project = projects.get(project_id) if project_id else None
+        if project_id and not project:
+            project_id = None  # プロジェクトが削除されていたら、プロジェクトなしで続ける
+        project_files = [f for f in (files.get(fid) for fid in (project or {}).get("file_ids", [])) if f]
         attached = []
         for fid in file_ids:
             item = files.get(fid)
             if not item:
                 return jsonify(error="添付したファイルが見つかりません。削除された可能性があります。"), 404
             attached.append(item)
-        history = history_for_model(past)
-        history.append({"role": "user", "content": user_content(text, attached)})
+        history = build_messages(past, text, attached, project_files)
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "S3/DynamoDB")
 
@@ -386,7 +507,7 @@ def chat():
         try:
             response = bedrock().converse_stream(
                 modelId=model["id"],
-                system=[{"text": config.SYSTEM_PROMPT}],
+                system=[{"text": system_prompt(project)}],
                 messages=history,
                 inferenceConfig={"maxTokens": config.MAX_TOKENS},
             )
@@ -411,7 +532,7 @@ def chat():
         try:
             title = None
             if not conversation_id:
-                conv = store.create_conversation(text, model["id"])
+                conv = store.create_conversation(text, model["id"], project_id)
                 conversation_id, title = conv["conversation_id"], conv["title"]
             store.add_exchange(
                 conversation_id, text, reply, model["id"], input_tokens, output_tokens, cost, file_ids,

@@ -52,7 +52,7 @@ def make_title(text):
     return first_line[:30] + ("…" if len(first_line) > 30 else "")
 
 
-def create_conversation(first_text, model_id):
+def create_conversation(first_text, model_id, project_id=None):
     conversations, _ = _tables()
     now = _now()
     item = {
@@ -62,6 +62,8 @@ def create_conversation(first_text, model_id):
         "created_at": now,
         "updated_at": now,
     }
+    if project_id:
+        item["project_id"] = project_id
     conversations.put_item(Item=item)
     return item
 
@@ -71,8 +73,8 @@ def get_conversation(conversation_id):
     return conversations.get_item(Key={"conversation_id": conversation_id}).get("Item")
 
 
-def list_conversations():
-    """会話の一覧（更新が新しい順）"""
+def list_conversations(project_id=None):
+    """会話の一覧（更新が新しい順）。project_id を指定すると、そのプロジェクトの会話だけ"""
     conversations, _ = _tables()
     items, kwargs = [], {}
     while True:
@@ -81,11 +83,26 @@ def list_conversations():
         if "LastEvaluatedKey" not in res:
             break
         kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+    if project_id:
+        items = [i for i in items if i.get("project_id") == project_id]
     items.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
     return [
-        {"id": i["conversation_id"], "title": i.get("title", ""), "updated_at": i.get("updated_at", "")}
+        {
+            "id": i["conversation_id"], "title": i.get("title", ""),
+            "updated_at": i.get("updated_at", ""), "project_id": i.get("project_id"),
+        }
         for i in items
     ]
+
+
+def clear_project(project_id):
+    """プロジェクトを削除したとき、その中の会話を「プロジェクトなし」に戻す"""
+    conversations, _ = _tables()
+    for c in list_conversations(project_id):
+        conversations.update_item(
+            Key={"conversation_id": c["id"]},
+            UpdateExpression="REMOVE project_id",
+        )
 
 
 def get_messages(conversation_id):
