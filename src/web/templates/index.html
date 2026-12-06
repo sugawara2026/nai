@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NAI</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; height: 100vh; display: flex; flex-direction: column;
+      font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: #f5f5f4; color: #1c1917;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 20px; background: #fff; border-bottom: 1px solid #e7e5e4;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    header .model { font-size: 13px; color: #78716c; margin-left: 12px; }
+    header button {
+      padding: 6px 14px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; cursor: pointer; font-size: 14px;
+    }
+    #log { flex: 1; overflow-y: auto; padding: 20px; }
+    .inner { max-width: 760px; margin: 0 auto; }
+    .msg { margin: 0 0 16px; display: flex; }
+    .msg.user { justify-content: flex-end; }
+    .bubble {
+      max-width: 85%; padding: 10px 14px; border-radius: 12px;
+      line-height: 1.7; white-space: pre-wrap; word-wrap: break-word;
+    }
+    .user .bubble { background: #1d4ed8; color: #fff; }
+    .assistant .bubble { background: #fff; border: 1px solid #e7e5e4; }
+    /* AI の回答（マークダウンを変換した HTML）の見た目 */
+    .md { white-space: normal; }
+    .md > :first-child { margin-top: 0; }
+    .md > :last-child { margin-bottom: 0; }
+    .md h1, .md h2, .md h3 { margin: 1em 0 .4em; line-height: 1.4; }
+    .md h1 { font-size: 1.3em; }
+    .md h2 { font-size: 1.15em; }
+    .md h3 { font-size: 1.05em; }
+    .md p { margin: .5em 0; }
+    .md ul, .md ol { margin: .4em 0; padding-left: 1.5em; }
+    .md li { margin: .2em 0; }
+    .md hr { border: none; border-top: 1px solid #e7e5e4; margin: 1em 0; }
+    .md code { background: #f5f5f4; padding: .1em .35em; border-radius: 4px; font-size: .92em; }
+    .md pre { background: #1c1917; color: #f5f5f4; padding: 12px; border-radius: 8px; overflow-x: auto; }
+    .md pre code { background: none; padding: 0; color: inherit; }
+    .md table { border-collapse: collapse; margin: .6em 0; }
+    .md th, .md td { border: 1px solid #d6d3d1; padding: 4px 10px; }
+    .md th { background: #f5f5f4; }
+    .md a { color: #1d4ed8; }
+    .md blockquote { margin: .6em 0; padding-left: 12px; border-left: 3px solid #d6d3d1; color: #57534e; }
+    .error .bubble { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .thinking .bubble { color: #78716c; }
+    .empty { text-align: center; color: #a8a29e; margin-top: 20vh; }
+    footer { background: #fff; border-top: 1px solid #e7e5e4; padding: 12px 20px; }
+    form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
+    textarea {
+      flex: 1; resize: none; height: 64px; padding: 10px 12px; font-size: 15px;
+      border: 1px solid #d6d3d1; border-radius: 10px; font-family: inherit;
+    }
+    #send {
+      width: 88px; border: none; border-radius: 10px; background: #1d4ed8;
+      color: #fff; font-size: 15px; cursor: pointer;
+    }
+    #send:disabled { background: #a8a29e; cursor: default; }
+    .hint { max-width: 760px; margin: 6px auto 0; font-size: 12px; color: #a8a29e; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1 style="display:inline">NAI</h1><span class="model">{{ model_name }}</span></div>
+    <button id="reset" type="button">新しい会話</button>
+  </header>
+
+  <main id="log"><div class="inner" id="list">
+    <p class="empty" id="empty">メッセージを入力して、会話を始めましょう。</p>
+  </div></main>
+
+  <footer>
+    <form id="form">
+      <textarea id="input" placeholder="メッセージを入力（Enter で送信、Shift + Enter で改行）"></textarea>
+      <button id="send" type="submit">送信</button>
+    </form>
+    <p class="hint">会話はこの画面を閉じるまで保持されます。</p>
+  </footer>
+
+  <script>
+    // 会話の記録（画面を閉じると消える）
+    let messages = [];
+    const list = document.getElementById("list");
+    const log = document.getElementById("log");
+    const input = document.getElementById("input");
+    const send = document.getElementById("send");
+
+    // 吹き出しを1つ画面に追加する（ふだんは文字をそのまま表示し、HTMLとしては扱わない）
+    // html を渡したときは、サーバーで安全に変換済みの HTML として表示する（AI の回答用）
+    function addBubble(kind, text, html) {
+      const empty = document.getElementById("empty");
+      if (empty) empty.remove();
+      const row = document.createElement("div");
+      row.className = "msg " + kind;
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      if (html) {
+        bubble.classList.add("md");
+        bubble.innerHTML = html;
+      } else {
+        bubble.textContent = text;
+      }
+      row.appendChild(bubble);
+      list.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+      return row;
+    }
+
+    async function sendMessage() {
+      const text = input.value.trim();
+      if (!text || send.disabled) return;
+      input.value = "";
+      messages.push({ role: "user", text: text });
+      addBubble("user", text);
+      const thinking = addBubble("assistant thinking", "考え中…");
+      send.disabled = true;
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: messages }),
+        });
+        const data = await res.json();
+        thinking.remove();
+        if (!res.ok) throw new Error(data.error || "エラーが起きました。");
+        messages.push({ role: "assistant", text: data.reply });
+        addBubble("assistant", data.reply, data.reply_html);
+      } catch (err) {
+        thinking.remove();
+        messages.pop();  // 送れなかった発言は記録から外す（もう一度送れるように）
+        input.value = text;
+        addBubble("error", err.message || "通信エラーが起きました。");
+      } finally {
+        send.disabled = false;
+        input.focus();
+      }
+    }
+
+    document.getElementById("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendMessage();
+    });
+
+    // Enter で送信（日本語の変換中の Enter と Shift + Enter は送信しない）
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    document.getElementById("reset").addEventListener("click", () => {
+      messages = [];
+      list.innerHTML = '<p class="empty" id="empty">メッセージを入力して、会話を始めましょう。</p>';
+      input.focus();
+    });
+
+    input.focus();
+  </script>
+</body>
+</html>
