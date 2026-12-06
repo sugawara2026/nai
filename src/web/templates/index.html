@@ -71,7 +71,11 @@
 <body>
   <header>
     <div><h1 style="display:inline">NAI</h1><span class="model">{{ model_name }}</span></div>
-    <button id="reset" type="button">新しい会話</button>
+    <div>
+      {% if auth_enabled %}<span class="model">{{ user }}</span>{% endif %}
+      <button id="reset" type="button">新しい会話</button>
+      {% if auth_enabled %}<button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
+    </div>
   </header>
 
   <main id="log"><div class="inner" id="list">
@@ -130,8 +134,20 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ messages: messages }),
         });
-        const data = await res.json();
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (e) {
+          // API Gateway のタイムアウト（30秒）などで、NAI 以外から返事が来たとき
+          data = { error: res.status === 503 || res.status === 504
+            ? "回答に時間がかかりすぎました（30秒まで）。質問を短くするか、もう一度送ってください。"
+            : "通信エラーが起きました（" + res.status + "）。" };
+        }
         thinking.remove();
+        if (res.status === 401 && data.login) {
+          location.href = "/login";  // ログインが切れたらログイン画面へ
+          return;
+        }
         if (!res.ok) throw new Error(data.error || "エラーが起きました。");
         messages.push({ role: "assistant", text: data.reply });
         addBubble("assistant", data.reply, data.reply_html);

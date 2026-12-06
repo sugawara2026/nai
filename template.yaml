@@ -1,12 +1,11 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v0 - Hello を返す Lambda（接続確認用）
+Description: NAI v2 - Flask chat app on Lambda with Cognito login
 
 Globals:
   Function:
     Runtime: python3.12
-    Timeout: 10
-    MemorySize: 128
+    MemorySize: 512
 
 Resources:
   # ブラウザからのアクセスを受け付ける入口（API Gateway HTTP API）
@@ -18,21 +17,106 @@ Resources:
         ThrottlingBurstLimit: 10
         ThrottlingRateLimit: 5
 
-  # 「Hello」を返す Lambda 関数
-  HelloFunction:
+  # NAI 本体（Flask）。画面の表示、ログイン、Claude への問い合わせを担当
+  WebFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: src/hello/
-      Handler: app.lambda_handler
+      CodeUri: src/web/
+      Handler: lambda_handler.lambda_handler
+      # API Gateway は 30 秒で打ち切るので、それより少し短くする
+      Timeout: 29
+      Environment:
+        Variables:
+          NAI_AUTH_ENABLED: "1"
+          NAI_COGNITO_DOMAIN: !Sub "https://nai-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
+          NAI_CLIENT_ID_PARAM: /nai/cognito-client-id
+          NAI_SECRET_KEY_PARAM: /nai/flask-secret-key
+      Policies:
+        # Claude（Bedrock）を呼び出す権限
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/anthropic.*
+                - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
+        # 設定値（/nai/ で始まるもの）を読む権限
+        - SSMParameterReadPolicy:
+            ParameterName: nai/*
       Events:
-        HelloRoot:
+        Root:
           Type: HttpApi
           Properties:
             ApiId: !Ref NaiHttpApi
             Path: /
-            Method: GET
+            Method: ANY
+        AllPaths:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NaiHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+  # ログインの仕組み（Cognito ユーザープール）。ユーザーは管理者（自分）だけが作れる
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: nai-users
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+  # Cognito のログイン画面の URL（https://nai-アカウントID.auth.ap-northeast-1.amazoncognito.com）
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Sub "nai-${AWS::AccountId}"
+
+  # NAI 用のログイン設定（ログイン後に戻ってくる URL など）
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: nai-web
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs:
+        - !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/callback"
+      LogoutURLs:
+        - !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+      PreventUserExistenceErrors: ENABLED
+
+  # NAI 本体が読み込む、ログイン設定の ID
+  ClientIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /nai/cognito-client-id
+      Type: String
+      Value: !Ref UserPoolClient
 
 Outputs:
-  HelloUrl:
-    Description: ブラウザで開く URL
+  AppUrl:
+    Description: NAI URL (open in a browser or smartphone)
     Value: !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+  UserPoolId:
+    Description: Cognito user pool ID (used to create users)
+    Value: !Ref UserPool
