@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: NAI v0 - Hello を返す Lambda（接続確認用）
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 128
+
+Resources:
+  # ブラウザからのアクセスを受け付ける入口（API Gateway HTTP API）
+  NaiHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # 万一の大量アクセスで課金が膨らまないよう、受け付ける量に上限を設ける
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 10
+        ThrottlingRateLimit: 5
+
+  # 「Hello」を返す Lambda 関数
+  HelloFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/hello/
+      Handler: app.lambda_handler
+      Events:
+        HelloRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NaiHttpApi
+            Path: /
+            Method: GET
+
+Outputs:
+  HelloUrl:
+    Description: ブラウザで開く URL
+    Value: !Sub "https://${NaiHttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
