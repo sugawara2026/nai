@@ -7,20 +7,50 @@
   <style>
     * { box-sizing: border-box; }
     body {
-      margin: 0; height: 100vh; display: flex; flex-direction: column;
+      margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
       font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
       background: #f5f5f4; color: #1c1917;
     }
+    button { font-family: inherit; }
     header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 20px; background: #fff; border-bottom: 1px solid #e7e5e4;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 16px; background: #fff; border-bottom: 1px solid #e7e5e4;
     }
-    header h1 { margin: 0; font-size: 20px; }
-    header .model { font-size: 13px; color: #78716c; margin-left: 12px; }
-    header button {
-      padding: 6px 14px; border: 1px solid #d6d3d1; border-radius: 8px;
+    header h1 { margin: 0; font-size: 20px; display: inline; }
+    header .model { font-size: 13px; color: #78716c; margin-left: 10px; }
+    header button, .side-top button {
+      padding: 6px 12px; border: 1px solid #d6d3d1; border-radius: 8px;
       background: #fff; cursor: pointer; font-size: 14px;
     }
+    #menu { display: none; }
+    .app { flex: 1; display: flex; min-height: 0; }
+
+    /* 左の会話一覧 */
+    aside {
+      width: 260px; background: #fafaf9; border-right: 1px solid #e7e5e4;
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .side-top { padding: 12px; }
+    .side-top button { width: 100%; background: #1d4ed8; color: #fff; border: none; padding: 9px; }
+    #convs { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; }
+    #convs li {
+      display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px;
+      cursor: pointer; font-size: 14px;
+    }
+    #convs li:hover { background: #f0efed; }
+    #convs li.active { background: #e7e5e4; }
+    #convs .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #convs .ops { display: none; gap: 2px; }
+    #convs li:hover .ops, #convs li.active .ops { display: flex; }
+    #convs .ops button {
+      border: none; background: none; cursor: pointer; padding: 2px 4px;
+      color: #78716c; font-size: 13px; border-radius: 4px;
+    }
+    #convs .ops button:hover { background: #d6d3d1; color: #1c1917; }
+    .side-empty { color: #a8a29e; font-size: 13px; padding: 8px 10px; }
+
+    /* 右のチャット */
+    .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     #log { flex: 1; overflow-y: auto; padding: 20px; }
     .inner { max-width: 760px; margin: 0 auto; }
     .msg { margin: 0 0 16px; display: flex; }
@@ -54,54 +84,98 @@
     .error .bubble { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
     .thinking .bubble { color: #78716c; }
     .empty { text-align: center; color: #a8a29e; margin-top: 20vh; }
-    footer { background: #fff; border-top: 1px solid #e7e5e4; padding: 12px 20px; }
+    footer { background: #fff; border-top: 1px solid #e7e5e4; padding: 12px 16px; }
     form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
     textarea {
       flex: 1; resize: none; height: 64px; padding: 10px 12px; font-size: 15px;
       border: 1px solid #d6d3d1; border-radius: 10px; font-family: inherit;
     }
     #send {
-      width: 88px; border: none; border-radius: 10px; background: #1d4ed8;
+      width: 80px; border: none; border-radius: 10px; background: #1d4ed8;
       color: #fff; font-size: 15px; cursor: pointer;
     }
     #send:disabled { background: #a8a29e; cursor: default; }
-    .hint { max-width: 760px; margin: 6px auto 0; font-size: 12px; color: #a8a29e; }
+
+    /* スマホなど幅が狭い画面：会話一覧は「☰」で開く */
+    @media (max-width: 760px) {
+      #menu { display: inline-block; }
+      #user, header .model { display: none; }
+      aside {
+        position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; width: 80%; max-width: 300px;
+        transform: translateX(-100%); transition: transform .2s; box-shadow: 2px 0 12px rgba(0,0,0,.15);
+      }
+      body.side-open aside { transform: none; }
+      #convs .ops { display: flex; }
+    }
   </style>
 </head>
 <body>
   <header>
-    <div><h1 style="display:inline">NAI</h1><span class="model">{{ model_name }}</span></div>
     <div>
-      {% if auth_enabled %}<span class="model">{{ user }}</span>{% endif %}
-      <button id="reset" type="button">新しい会話</button>
-      {% if auth_enabled %}<button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
+      <button id="menu" type="button" aria-label="会話一覧">☰</button>
+      <h1>NAI</h1><span class="model">{{ model_name }}</span>
+    </div>
+    <div>
+      {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
+      <button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
     </div>
   </header>
 
-  <main id="log"><div class="inner" id="list">
-    <p class="empty" id="empty">メッセージを入力して、会話を始めましょう。</p>
-  </div></main>
+  <div class="app">
+    <aside>
+      <div class="side-top"><button id="new" type="button">＋ 新しい会話</button></div>
+      <ul id="convs"></ul>
+    </aside>
 
-  <footer>
-    <form id="form">
-      <textarea id="input" placeholder="メッセージを入力（Enter で送信、Shift + Enter で改行）"></textarea>
-      <button id="send" type="submit">送信</button>
-    </form>
-    <p class="hint">会話はこの画面を閉じるまで保持されます。</p>
-  </footer>
+    <div class="chat">
+      <main id="log"><div class="inner" id="list"></div></main>
+      <footer>
+        <form id="form">
+          <textarea id="input" placeholder="メッセージを入力（Enter で送信、Shift + Enter で改行）"></textarea>
+          <button id="send" type="submit">送信</button>
+        </form>
+      </footer>
+    </div>
+  </div>
 
   <script>
-    // 会話の記録（画面を閉じると消える）
-    let messages = [];
+    let currentId = null;   // 今開いている会話の ID（新しい会話なら null）
     const list = document.getElementById("list");
     const log = document.getElementById("log");
     const input = document.getElementById("input");
     const send = document.getElementById("send");
+    const convs = document.getElementById("convs");
 
-    // 吹き出しを1つ画面に追加する（ふだんは文字をそのまま表示し、HTMLとしては扱わない）
-    // html を渡したときは、サーバーで安全に変換済みの HTML として表示する（AI の回答用）
+    // サーバーとやり取りする共通の処理（エラー時は日本語のメッセージを投げる）
+    async function api(method, url, body) {
+      const res = await fetch(url, {
+        method: method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = { error: res.status === 503 || res.status === 504
+          ? "回答に時間がかかりすぎました（30秒まで）。質問を短くするか、もう一度送ってください。"
+          : "通信エラーが起きました（" + res.status + "）。" };
+      }
+      if (res.status === 401 && data.login) {
+        location.href = "/login";  // ログインが切れたらログイン画面へ
+        throw new Error("ログインし直してください。");
+      }
+      if (!res.ok) throw new Error(data.error || "エラーが起きました。");
+      return data;
+    }
+
+    function showEmpty() {
+      list.innerHTML = '<p class="empty">メッセージを入力して、会話を始めましょう。</p>';
+    }
+
+    // 吹き出しを1つ追加する（html はサーバーで安全に変換済みの AI の回答）
     function addBubble(kind, text, html) {
-      const empty = document.getElementById("empty");
+      const empty = list.querySelector(".empty");
       if (empty) empty.remove();
       const row = document.createElement("div");
       row.className = "msg " + kind;
@@ -119,43 +193,125 @@
       return row;
     }
 
+    // 左の会話一覧を読み込み直す
+    async function loadList() {
+      let data;
+      try {
+        data = await api("GET", "/api/conversations");
+      } catch (err) {
+        convs.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "side-empty";
+        li.textContent = err.message;
+        convs.appendChild(li);
+        return;
+      }
+      convs.innerHTML = "";
+      if (data.conversations.length === 0) {
+        const li = document.createElement("li");
+        li.className = "side-empty";
+        li.textContent = "まだ会話はありません";
+        convs.appendChild(li);
+      }
+      for (const c of data.conversations) {
+        const li = document.createElement("li");
+        li.dataset.id = c.id;
+        if (c.id === currentId) li.classList.add("active");
+        const t = document.createElement("span");
+        t.className = "t";
+        t.textContent = c.title;
+        t.title = c.title;
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const rn = document.createElement("button");
+        rn.type = "button"; rn.textContent = "✎"; rn.title = "タイトルを変更";
+        rn.onclick = (e) => { e.stopPropagation(); renameConv(c.id, c.title); };
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = (e) => { e.stopPropagation(); deleteConv(c.id, c.title); };
+        ops.append(rn, del);
+        li.append(t, ops);
+        li.onclick = () => openConv(c.id);
+        convs.appendChild(li);
+      }
+    }
+
+    // 会話を開く
+    async function openConv(id) {
+      document.body.classList.remove("side-open");
+      currentId = id;
+      list.innerHTML = "";
+      addBubble("assistant thinking", "読み込み中…");
+      try {
+        const data = await api("GET", "/api/conversations/" + id);
+        list.innerHTML = "";
+        for (const m of data.messages) addBubble(m.role, m.text, m.html);
+        if (data.messages.length === 0) showEmpty();
+      } catch (err) {
+        list.innerHTML = "";
+        addBubble("error", err.message);
+        currentId = null;
+      }
+      markActive();
+      input.focus();
+    }
+
+    function markActive() {
+      for (const li of convs.querySelectorAll("li")) {
+        li.classList.toggle("active", li.dataset.id === currentId);
+      }
+    }
+
+    function newConv() {
+      document.body.classList.remove("side-open");
+      currentId = null;
+      showEmpty();
+      markActive();
+      input.focus();
+    }
+
+    async function renameConv(id, oldTitle) {
+      const title = prompt("新しいタイトルを入力してください", oldTitle);
+      if (title === null || !title.trim() || title === oldTitle) return;
+      try {
+        await api("PATCH", "/api/conversations/" + id, { title: title.trim() });
+        await loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function deleteConv(id, title) {
+      if (!confirm("「" + title + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+      try {
+        await api("DELETE", "/api/conversations/" + id);
+        if (id === currentId) newConv();
+        await loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
     async function sendMessage() {
       const text = input.value.trim();
       if (!text || send.disabled) return;
       input.value = "";
-      messages.push({ role: "user", text: text });
-      addBubble("user", text);
+      const mine = addBubble("user", text);
       const thinking = addBubble("assistant thinking", "考え中…");
       send.disabled = true;
-
       try {
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: messages }),
-        });
-        let data = {};
-        try {
-          data = await res.json();
-        } catch (e) {
-          // API Gateway のタイムアウト（30秒）などで、NAI 以外から返事が来たとき
-          data = { error: res.status === 503 || res.status === 504
-            ? "回答に時間がかかりすぎました（30秒まで）。質問を短くするか、もう一度送ってください。"
-            : "通信エラーが起きました（" + res.status + "）。" };
-        }
+        const data = await api("POST", "/api/chat", { conversation_id: currentId, text: text });
         thinking.remove();
-        if (res.status === 401 && data.login) {
-          location.href = "/login";  // ログインが切れたらログイン画面へ
-          return;
-        }
-        if (!res.ok) throw new Error(data.error || "エラーが起きました。");
-        messages.push({ role: "assistant", text: data.reply });
         addBubble("assistant", data.reply, data.reply_html);
+        if (!currentId) {
+          currentId = data.conversation_id;  // 新しい会話が保存された
+        }
+        await loadList();
       } catch (err) {
         thinking.remove();
-        messages.pop();  // 送れなかった発言は記録から外す（もう一度送れるように）
-        input.value = text;
-        addBubble("error", err.message || "通信エラーが起きました。");
+        mine.remove();
+        input.value = text;  // もう一度送れるように、入力欄に戻す
+        addBubble("error", err.message);
       } finally {
         send.disabled = false;
         input.focus();
@@ -166,7 +322,6 @@
       e.preventDefault();
       sendMessage();
     });
-
     // Enter で送信（日本語の変換中の Enter と Shift + Enter は送信しない）
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -174,13 +329,18 @@
         sendMessage();
       }
     });
-
-    document.getElementById("reset").addEventListener("click", () => {
-      messages = [];
-      list.innerHTML = '<p class="empty" id="empty">メッセージを入力して、会話を始めましょう。</p>';
-      input.focus();
+    document.getElementById("new").addEventListener("click", newConv);
+    document.getElementById("menu").addEventListener("click", (e) => {
+      e.stopPropagation();
+      document.body.classList.toggle("side-open");
+    });
+    // スマホで会話一覧を開いているとき、チャット側を押したら閉じる
+    document.querySelector(".chat").addEventListener("click", () => {
+      document.body.classList.remove("side-open");
     });
 
+    showEmpty();
+    loadList();
     input.focus();
   </script>
 </body>

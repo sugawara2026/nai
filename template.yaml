@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: NAI v2 - Flask chat app on Lambda with Cognito login
+Description: NAI v3 - Flask chat app on Lambda with Cognito login and DynamoDB history
 
 Globals:
   Function:
@@ -31,6 +31,8 @@ Resources:
           NAI_COGNITO_DOMAIN: !Sub "https://nai-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
           NAI_CLIENT_ID_PARAM: /nai/cognito-client-id
           NAI_SECRET_KEY_PARAM: /nai/flask-secret-key
+          NAI_CONVERSATIONS_TABLE: !Ref ConversationsTable
+          NAI_MESSAGES_TABLE: !Ref MessagesTable
       Policies:
         # Claude（Bedrock）を呼び出す権限
         - Statement:
@@ -44,6 +46,11 @@ Resources:
         # 設定値（/nai/ で始まるもの）を読む権限
         - SSMParameterReadPolicy:
             ParameterName: nai/*
+        # 会話を保存するテーブルを読み書きする権限
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConversationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MessagesTable
       Events:
         Root:
           Type: HttpApi
@@ -57,6 +64,40 @@ Resources:
             ApiId: !Ref NaiHttpApi
             Path: /{proxy+}
             Method: ANY
+
+  # 会話の一覧（会話1つにつき1行）。スタックを作り直してもデータは消さない
+  ConversationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-conversations
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: conversation_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversation_id
+          KeyType: HASH
+
+  # 会話の中の発言（会話ID＋順番の番号で並ぶ）
+  MessagesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-messages
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: conversation_id
+          AttributeType: S
+        - AttributeName: seq
+          AttributeType: N
+      KeySchema:
+        - AttributeName: conversation_id
+          KeyType: HASH
+        - AttributeName: seq
+          KeyType: RANGE
 
   # ログインの仕組み（Cognito ユーザープール）。ユーザーは管理者（自分）だけが作れる
   UserPool:

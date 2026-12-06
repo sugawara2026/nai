@@ -7,14 +7,16 @@
 AWS 上では lambda_handler.py から起動され、Cognito のログインが必要になる。
 """
 import os
+import re
 import secrets
 from datetime import timedelta
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
-from flask import Flask, jsonify, render_template, request, session
+from flask import Flask, abort, jsonify, render_template, request, session
 
 import config
+import store
 from auth import auth_enabled, bp as auth_bp, login_required
 from markdown_render import to_html
 
@@ -62,25 +64,13 @@ def index():
     )
 
 
-def check_messages(messages):
-    """画面から届いた会話の中身をチェックする。問題があればエラー文を返す"""
-    if not isinstance(messages, list) or not messages:
-        return "会話の内容が空です。"
-    if len(messages) > config.MAX_MESSAGES:
-        return f"会話が長くなりすぎました（{config.MAX_MESSAGES} 発言まで）。「新しい会話」で始め直してください。"
-    expected = "user"
-    for m in messages:
-        if not isinstance(m, dict) or m.get("role") != expected:
-            return "会話の順番が正しくありません。「新しい会話」で始め直してください。"
-        text = m.get("text")
-        if not isinstance(text, str) or not text.strip():
-            return "空のメッセージは送れません。"
-        if len(text) > config.MAX_CHARS_PER_MESSAGE:
-            return f"1つのメッセージは {config.MAX_CHARS_PER_MESSAGE} 文字までです。"
-        expected = "assistant" if expected == "user" else "user"
-    if messages[-1]["role"] != "user":
-        return "最後はあなたの発言である必要があります。"
-    return None
+def history_for_model(items):
+    """保存されている発言を、Claude に送る形にする（新しい方から最大 MAX_MESSAGES 件）"""
+    history = [{"role": m["role"], "content": [{"text": m["text"]}]} for m in items]
+    history = history[-config.MAX_MESSAGES:]
+    while history and history[0]["role"] != "user":
+        history.pop(0)  # Claude には、あなたの発言から始まる形で渡す必要がある
+    return history
 
 
 # Bedrock のエラーを、わかりやすい日本語に置き換える表
@@ -94,42 +84,149 @@ ERROR_MESSAGES = {
 }
 
 
+def aws_error(e, what):
+    """AWS のエラーを、画面に返すメッセージに変える"""
+    if isinstance(e, NoCredentialsError):
+        return jsonify(error="AWS にログインしていません。ターミナルで aws login を実行してください。"), 500
+    if isinstance(e, ClientError):
+        code = e.response.get("Error", {}).get("Code", "")
+        detail = e.response.get("Error", {}).get("Message", "")
+        app.logger.warning("%s error %s: %s", what, code, detail)
+        message = ERROR_MESSAGES.get(code, f"{what} でエラーが起きました。") if what == "Bedrock" else f"{what} でエラーが起きました。"
+        return jsonify(error=f"{message}（{code}）"), 502
+    app.logger.warning("AWS connection error: %s", e)
+    return jsonify(error="AWS に接続できませんでした。aws login をやり直すか、ネットワークを確認してください。"), 502
+
+
+def valid_id(conversation_id):
+    return isinstance(conversation_id, str) and re.fullmatch(r"[0-9a-f]{32}", conversation_id) is not None
+
+
+@app.get("/api/conversations")
+@login_required
+def conversations():
+    """会話の一覧"""
+    try:
+        return jsonify(conversations=store.list_conversations())
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+
+@app.get("/api/conversations/<conversation_id>")
+@login_required
+def conversation(conversation_id):
+    """1つの会話の中身（発言の一覧）"""
+    if not valid_id(conversation_id):
+        abort(404)
+    try:
+        conv = store.get_conversation(conversation_id)
+        if not conv:
+            return jsonify(error="会話が見つかりません。削除された可能性があります。"), 404
+        items = store.get_messages(conversation_id)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    messages = [
+        {"role": m["role"], "text": m["text"], "html": to_html(m["text"]) if m["role"] == "assistant" else ""}
+        for m in items
+    ]
+    return jsonify(id=conversation_id, title=conv.get("title", ""), messages=messages)
+
+
+@app.patch("/api/conversations/<conversation_id>")
+@login_required
+def rename(conversation_id):
+    """会話のタイトルを変える"""
+    if not valid_id(conversation_id):
+        abort(404)
+    title = ((request.get_json(silent=True) or {}).get("title") or "").strip()
+    if not title or len(title) > 100:
+        return jsonify(error="タイトルは1〜100文字で入力してください。"), 400
+    try:
+        store.rename_conversation(conversation_id, title)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return jsonify(error="会話が見つかりません。削除された可能性があります。"), 404
+        return aws_error(e, "DynamoDB")
+    except BotoCoreError as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(ok=True, title=title)
+
+
+@app.delete("/api/conversations/<conversation_id>")
+@login_required
+def delete(conversation_id):
+    """会話を削除する"""
+    if not valid_id(conversation_id):
+        abort(404)
+    try:
+        store.delete_conversation(conversation_id)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(ok=True)
+
+
 @app.post("/api/chat")
 @login_required
 def chat():
-    """画面から会話を受け取り、Claude の回答を返す"""
+    """あなたの発言を受け取り、Claude の回答を返して、両方を保存する"""
     if not config.MODEL_ID:
         return jsonify(error="config.py の MODEL_ID が空です。モデル ID を設定してください。"), 500
 
     data = request.get_json(silent=True) or {}
-    messages = data.get("messages")
-    problem = check_messages(messages)
-    if problem:
-        return jsonify(error=problem), 400
+    text = data.get("text")
+    conversation_id = data.get("conversation_id")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify(error="空のメッセージは送れません。"), 400
+    if len(text) > config.MAX_CHARS_PER_MESSAGE:
+        return jsonify(error=f"1つのメッセージは {config.MAX_CHARS_PER_MESSAGE} 文字までです。"), 400
+    if conversation_id is not None and not valid_id(conversation_id):
+        return jsonify(error="会話の指定が正しくありません。"), 400
+
+    # これまでの会話を読み込む（新しい会話なら空）
+    try:
+        past = []
+        if conversation_id:
+            if not store.get_conversation(conversation_id):
+                return jsonify(error="会話が見つかりません。削除された可能性があります。"), 404
+            past = store.get_messages(conversation_id)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+    history = history_for_model(past)
+    history.append({"role": "user", "content": [{"text": text}]})
 
     try:
         response = bedrock().converse(
             modelId=config.MODEL_ID,
             system=[{"text": config.SYSTEM_PROMPT}],
-            messages=[{"role": m["role"], "content": [{"text": m["text"]}]} for m in messages],
+            messages=history,
             inferenceConfig={"maxTokens": config.MAX_TOKENS},
         )
-    except NoCredentialsError:
-        return jsonify(error="AWS にログインしていません。ターミナルで aws login を実行してください。"), 500
-    except ClientError as e:
-        code = e.response.get("Error", {}).get("Code", "")
-        detail = e.response.get("Error", {}).get("Message", "")
-        message = ERROR_MESSAGES.get(code, "Bedrock でエラーが起きました。")
-        app.logger.warning("Bedrock error %s: %s", code, detail)
-        return jsonify(error=f"{message}（{code}）"), 502
-    except BotoCoreError as e:
-        app.logger.warning("AWS connection error: %s", e)
-        return jsonify(error="AWS に接続できませんでした。aws login をやり直すか、ネットワークを確認してください。"), 502
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "Bedrock")
 
     blocks = response["output"]["message"]["content"]
     reply = "".join(b.get("text", "") for b in blocks)
     usage = response.get("usage", {})
-    return jsonify(reply=reply, reply_html=to_html(reply), usage=usage)
+
+    # 回答がもらえたら、あなたの発言と回答の両方を保存する
+    try:
+        title = None
+        if not conversation_id:
+            conv = store.create_conversation(text, config.MODEL_ID)
+            conversation_id, title = conv["conversation_id"], conv["title"]
+        store.add_exchange(
+            conversation_id, text, reply, config.MODEL_ID,
+            usage.get("inputTokens", 0), usage.get("outputTokens", 0),
+        )
+        store.touch_conversation(conversation_id, config.MODEL_ID)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+    return jsonify(
+        conversation_id=conversation_id, title=title,
+        reply=reply, reply_html=to_html(reply), usage=usage,
+    )
 
 
 if __name__ == "__main__":
