@@ -52,7 +52,7 @@ def make_title(text):
     return first_line[:30] + ("…" if len(first_line) > 30 else "")
 
 
-def create_conversation(first_text, model_id, project_id=None, agent_id=None):
+def create_conversation(first_text, model_id, project_id=None, agent_id=None, auto_route=False):
     conversations, _ = _tables()
     now = _now()
     item = {
@@ -66,6 +66,8 @@ def create_conversation(first_text, model_id, project_id=None, agent_id=None):
         item["project_id"] = project_id
     if agent_id:
         item["agent_id"] = agent_id
+    if auto_route:
+        item["auto_route"] = True
     conversations.put_item(Item=item)
     return item
 
@@ -146,13 +148,15 @@ def add_exchange(conversation_id, user_text, reply, model_id, input_tokens=0, ou
         })
 
 
-def touch_conversation(conversation_id, model_id, cost_micro=0, agent_id=""):
+def touch_conversation(conversation_id, model_id, cost_micro=0, agent_id="", auto_route=False):
     """会話の更新日時・最後に使ったモデルとエージェントを記録し、会話の使用料に足す。足したあとの合計を返す"""
     conversations, _ = _tables()
     res = conversations.update_item(
         Key={"conversation_id": conversation_id},
-        UpdateExpression="SET updated_at = :u, model_id = :m, agent_id = :a ADD cost_micro_usd :c",
-        ExpressionAttributeValues={":u": _now(), ":m": model_id, ":a": agent_id or "", ":c": int(cost_micro)},
+        UpdateExpression="SET updated_at = :u, model_id = :m, agent_id = :a, auto_route = :r ADD cost_micro_usd :c",
+        ExpressionAttributeValues={
+            ":u": _now(), ":m": model_id, ":a": agent_id or "", ":r": bool(auto_route), ":c": int(cost_micro),
+        },
         ReturnValues="UPDATED_NEW",
     )
     return int(res.get("Attributes", {}).get("cost_micro_usd", 0))

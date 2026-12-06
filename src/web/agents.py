@@ -52,6 +52,11 @@ def get(agent_id):
 
 
 def list_all():
+    return [public(i) for i in list_items()]
+
+
+def list_items():
+    """保存されている形のまま、全部のエージェントを返す（名前順）"""
     items, kwargs = [], {}
     while True:
         res = table().scan(**kwargs)
@@ -60,7 +65,7 @@ def list_all():
             break
         kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
     items.sort(key=lambda x: x.get("name", ""))
-    return [public(i) for i in items]
+    return items
 
 
 def create(name, description, instructions, model_id, tools, skills=None, knowledge=None):

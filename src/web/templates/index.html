@@ -555,13 +555,17 @@
       const none = document.createElement("option");
       none.value = ""; none.textContent = noneLabel;
       sel.appendChild(none);
+      const auto = document.createElement("option");
+      auto.value = "auto"; auto.textContent = "🧭 おまかせ（自動振り分け）";
+      auto.title = "質問の内容を見て、ふさわしいエージェントに自動で任せます";
+      sel.appendChild(auto);
       for (const a of agentsCache) {
         const o = document.createElement("option");
         o.value = a.id; o.textContent = "🤖 " + a.name;
         o.title = a.description;
         sel.appendChild(o);
       }
-      sel.value = agentsCache.some((a) => a.id === selected) ? selected : "";
+      sel.value = selected === "auto" || agentsCache.some((a) => a.id === selected) ? selected : "";
     }
     function currentAgent() {
       return agentsCache.find((a) => a.id === agentSel.value) || null;
@@ -574,7 +578,7 @@
       modelSel.title = a ? "モデルはエージェントの設定で決まります" : "使うモデル";
     }
     function setAgent(id) {
-      agentSel.value = agentsCache.some((a) => a.id === id) ? id : "";
+      agentSel.value = id === "auto" || agentsCache.some((a) => a.id === id) ? id : "";
       applyAgent();
     }
     agentSel.addEventListener("change", applyAgent);
@@ -1022,7 +1026,7 @@
         }
         if (data.messages.length === 0) showEmpty();
         setModel(data.model_id);
-        setAgent(data.agent_id);
+        setAgent(data.auto_route ? "auto" : data.agent_id);
         convTotal = data.total_jpy || 0;
         showConvTotal();
         showProjectLabel(data.project_id);
@@ -1088,6 +1092,7 @@
       const thinking = addBubble("assistant thinking", "考え中…");
       let answer = null;  // 回答の吹き出し（最初の文字が届いたら作る）
       let toolNote = null;  // 「🔧 〇〇を使っています…」の表示
+      let routeNote = null;  // 「🧭 〇〇に任せました」の表示（おまかせのとき）
       send.disabled = true;
       try {
         const res = await fetch("/api/chat", {
@@ -1126,6 +1131,14 @@
               reply += ev.text;
               answer.firstChild.textContent = reply;  // 届いた分をそのまま表示
               log.scrollTop = log.scrollHeight;
+            } else if (ev.type === "route") {
+              const note = document.createElement("div");
+              note.className = "tooluse";
+              note.textContent = ev.agent_name
+                ? "🧭 " + ev.agent_name + "に任せました" + (ev.reason ? "（" + ev.reason + "）" : "")
+                : "🧭 エージェントなしで答えます" + (ev.reason ? "（" + ev.reason + "）" : "");
+              thinking.before(note);
+              routeNote = note;
             } else if (ev.type === "tool") {
               if (!toolNote) { toolNote = document.createElement("div"); toolNote.className = "tooluse"; }
               toolNote.textContent = "🔧 " + ev.name + "を使っています…";
@@ -1158,6 +1171,7 @@
       } catch (err) {
         thinking.remove();
         if (toolNote) toolNote.remove();
+        if (routeNote) routeNote.remove();
         if (answer) answer.remove();
         mine.remove();
         input.value = text;  // もう一度送れるように、入力欄に戻す

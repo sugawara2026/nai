@@ -22,6 +22,7 @@ import agents
 import config
 import files
 import projects
+import router
 import skills
 import store
 import tools
@@ -267,6 +268,7 @@ def conversation(conversation_id):
         id=conversation_id, title=conv.get("title", ""), messages=messages,
         model_id=conv.get("model_id", ""), total_jpy=jpy(int(conv.get("cost_micro_usd", 0))),
         project_id=conv.get("project_id"), agent_id=conv.get("agent_id") or "",
+        auto_route=bool(conv.get("auto_route")),
     )
 
 
@@ -320,7 +322,7 @@ def check_project_input(data):
 
 def project_default_agent(data):
     agent_id = data.get("default_agent_id") or ""
-    return agent_id if valid_id(agent_id) else ""
+    return agent_id if agent_id == "auto" or valid_id(agent_id) else ""
 
 
 def check_skill_input(data):
@@ -698,7 +700,10 @@ def chat():
     project_id = data.get("project_id")  # 新しい会話を、このプロジェクトに入れる
     if project_id is not None and not valid_id(project_id):
         return jsonify(error="プロジェクトの指定が正しくありません。"), 400
-    agent_id = data.get("agent_id") or None  # 使うエージェント（なしでもよい）
+    agent_id = data.get("agent_id") or None  # 使うエージェント（なしでもよい。"auto" ならおまかせ）
+    auto = agent_id == "auto"
+    if auto:
+        agent_id = None
     if agent_id is not None and not valid_id(agent_id):
         return jsonify(error="エージェントの指定が正しくありません。"), 400
 
@@ -728,30 +733,63 @@ def chat():
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "S3/DynamoDB")
 
-    # エージェントを選んでいれば、エージェントのモデルを使う
-    model = config.find_model((agent or {}).get("model_id") or data.get("model_id") or config.DEFAULT_MODEL_ID)
-    if not model:
-        return jsonify(error="モデルが一覧にありません。画面を再読み込みするか、エージェントの設定を見直してください。"), 400
-    toolbox = list((agent or {}).get("tools", []))
-    # エージェントのスキルとナレッジを読み込む（削除されたものは飛ばす）
-    context = {"skills": {}, "skill_list": [], "knowledge": []}
-    if agent:
-        try:
+    def prepare(agent):
+        """エージェントに合わせて、モデル・スキル・ナレッジ・道具を用意する"""
+        # エージェントを選んでいれば、エージェントのモデルを使う
+        model = config.find_model((agent or {}).get("model_id") or data.get("model_id") or config.DEFAULT_MODEL_ID)
+        if not model:
+            raise ValueError("モデルが一覧にありません。画面を再読み込みするか、エージェントの設定を見直してください。")
+        toolbox = list((agent or {}).get("tools", []))
+        # エージェントのスキルとナレッジを読み込む（削除されたものは飛ばす）
+        context = {"skills": {}, "skill_list": [], "knowledge": []}
+        if agent:
             for sid in agent.get("skills", []):
                 sk = skills.get(sid)
                 if sk:
                     context["skills"][sk["name"]] = sk.get("body", "")
                     context["skill_list"].append(sk)
             context["knowledge"] = [f for f in (files.get(fid) for fid in agent.get("knowledge", [])) if f]
+        return model, context, tools.tool_config(toolbox, context), set(tools.tool_names(toolbox, context))
+
+    prepared = None
+    if not auto:  # エージェントが決まっているときは、先に用意しておく（問題があればすぐ知らせる）
+        try:
+            prepared = prepare(agent)
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
         except (BotoCoreError, ClientError) as e:
             return aws_error(e, "DynamoDB")
-    tool_config = tools.tool_config(toolbox, context)
-    allowed_tools = set(tools.tool_names(toolbox, context))
 
     def generate():
-        nonlocal conversation_id
+        nonlocal conversation_id, agent, agent_id
         parts, tools_used = [], []
         input_tokens = output_tokens = 0
+        route_cost = 0
+
+        # おまかせのときは、まずリーダー役の AI に担当のエージェントを選んでもらう
+        if auto:
+            try:
+                items = agents.list_items()
+                skill_names = {sk["id"]: sk["name"] for sk in skills.list_all()}
+                agent, reason, r_in, r_out = router.choose(bedrock(), text, past, items, skill_names)
+                router_model = config.find_model(config.ROUTER_MODEL_ID)
+                if router_model:
+                    route_cost = config.cost_micro_usd(router_model, r_in, r_out)
+            except (BotoCoreError, ClientError) as e:
+                agent, reason = None, "振り分けに失敗したため、エージェントなしで答えます"
+                app.logger.warning("Router error: %s", e)
+            agent_id = agent["agent_id"] if agent else None
+            yield ndjson({"type": "route", "agent_name": (agent or {}).get("name", ""), "reason": reason})
+        try:
+            model, context, tool_config, allowed_tools = prepared or prepare(agent)
+        except ValueError as e:
+            yield ndjson({"type": "error", "error": str(e)})
+            return
+        except (BotoCoreError, ClientError) as e:
+            message, _ = aws_error_message(e, "DynamoDB")
+            yield ndjson({"type": "error", "error": message})
+            return
+
         try:
             for round_no in range(MAX_TOOL_ROUNDS + 1):
                 request_args = {
@@ -838,18 +876,18 @@ def chat():
             return
 
         reply = "".join(parts).strip()
-        cost = config.cost_micro_usd(model, input_tokens, output_tokens)
+        cost = config.cost_micro_usd(model, input_tokens, output_tokens) + route_cost
         # 回答が全部届いたら、あなたの発言と回答の両方を保存する
         try:
             title = None
             if not conversation_id:
-                conv = store.create_conversation(text, model["id"], project_id, agent_id)
+                conv = store.create_conversation(text, model["id"], project_id, agent_id, auto)
                 conversation_id, title = conv["conversation_id"], conv["title"]
             store.add_exchange(
                 conversation_id, text, reply, model["id"], input_tokens, output_tokens, cost, file_ids,
                 agent_id, tools_used,
             )
-            conversation_total = store.touch_conversation(conversation_id, model["id"], cost, agent_id)
+            conversation_total = store.touch_conversation(conversation_id, model["id"], cost, agent_id, auto)
             month_total = store.add_monthly_usage(cost)
         except (BotoCoreError, ClientError) as e:
             message, _ = aws_error_message(e, "DynamoDB")

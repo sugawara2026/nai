@@ -40,6 +40,9 @@ MODELS = [
 # 新しい会話で最初に選ばれているモデル
 DEFAULT_MODEL_ID = "jp.anthropic.claude-sonnet-4-6"
 
+# 自動振り分け（おまかせ）で、エージェントを選ぶリーダー役のモデル（速くて安いもの）
+ROUTER_MODEL_ID = "jp.anthropic.claude-haiku-4-5-20251001-v1:0"
+
 # 円に直すときのレート（1ドル＝何円）。ときどき手で更新する
 USD_JPY = 155
 
