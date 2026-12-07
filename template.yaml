@@ -44,6 +44,7 @@ Resources:
           NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
           NAI_DEPT_TALKS_TABLE: !Ref DeptTalksTable
           NAI_DEPT_WORKER: nai-dept-worker
+          NAI_DEPT_BUILD_PROJECT: !Ref DeptBuildProject
           NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
@@ -84,6 +85,11 @@ Resources:
             TableName: !Ref DeptTalksTable
         - LambdaInvokePolicy:
             FunctionName: nai-dept-worker
+        - Statement:
+            - Effect: Allow
+              Action:
+                - codebuild:StartBuild
+              Resource: !GetAtt DeptBuildProject.Arn
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt BriefingTopic.TopicName
         # ファイルの保存先（S3）を読み書きする権限
@@ -133,6 +139,92 @@ Resources:
               Resource:
                 - arn:aws:bedrock:*::foundation-model/*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
+      Events:
+        # D5：デプロイ（CodeBuild）が終わったら、結果を案件に書く
+        BuildDone:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source:
+                - aws.codebuild
+              detail-type:
+                - CodeBuild Build State Change
+              detail:
+                project-name:
+                  - nai-dept-build
+                build-status:
+                  - SUCCEEDED
+                  - FAILED
+                  - STOPPED
+
+  # D5：部が作ったアプリのビルド係（テスト → GitHub → 部専用アカウントへデプロイ / 片付け）
+  DeptBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: nai-dept-build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/nai-dept-build*"
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub "arn:aws:s3:::nai-files-${AWS::AccountId}/dept/*"
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nai/github-token"
+              # 部専用のアカウントにだけ入る（Organizations が作った役割を借りる）
+              - Effect: Allow
+                Action:
+                  - sts:AssumeRole
+                Resource: arn:aws:iam::*:role/OrganizationAccountAccessRole
+
+  DeptBuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: nai-dept-build
+      ServiceRole: !GetAtt DeptBuildRole.Arn
+      TimeoutInMinutes: 30
+      Artifacts:
+        Type: NO_ARTIFACTS
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          phases:
+            install:
+              runtime-versions:
+                python: 3.12
+              commands:
+                - pip install -q boto3 pytest
+                - which sam || pip install -q aws-sam-cli
+            build:
+              commands:
+                - aws s3 cp "$SRC_S3" src.zip
+                - python -c "import zipfile; zipfile.ZipFile('src.zip').extractall('.')"
+                - python _nai_build.py
 
   # AIデジタル部の雑談。毎日夕方6時に、2〜3人が短く話す（画面でオフにできる）
   DeptChatFunction:

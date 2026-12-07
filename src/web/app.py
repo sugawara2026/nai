@@ -22,6 +22,7 @@ import agents
 import butler
 import config
 import dept
+import dept_deploy
 import dept_projects
 import dept_talk
 import dept_work
@@ -727,6 +728,7 @@ def dept_member_update(member_id):
 
 def _project_out(item, with_history=False):
     out = dept_projects.public(item, with_history)
+    out["deploy"] = dept_deploy.public(item)
     if with_history:
         out["files"] = [files.public(f) for f in (files.get(fid) for fid in out["file_ids"]) if f]
     return out
@@ -837,7 +839,8 @@ def dept_project_cancel(project_id):
 @login_required
 def dept_project_action(project_id, action):
     """部長の操作：承認 / やり直し / コメント / 再開 / このまま完成"""
-    if not valid_id(project_id) or action not in ("approve", "redo", "comment", "resume", "finish"):
+    if not valid_id(project_id) or action not in (
+            "approve", "redo", "comment", "resume", "finish", "deploy", "teardown", "fixtests"):
         return jsonify(error="操作の指定が正しくありません。"), 400
     data = request.get_json(silent=True) or {}
     try:
@@ -849,6 +852,12 @@ def dept_project_action(project_id, action):
             dept_work.resume(project_id)
         elif action == "finish":
             dept_work.finish_anyway(project_id)
+        elif action == "deploy":
+            dept_deploy.start(project_id, "deploy", skip_tests=bool(data.get("skip_tests")))
+        elif action == "teardown":
+            dept_deploy.start(project_id, "delete")
+        elif action == "fixtests":
+            dept_deploy.fix_from_tests(project_id)
         else:
             text = str(data.get("text", "")).strip()[:2000]
             if not text:

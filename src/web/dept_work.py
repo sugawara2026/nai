@@ -36,10 +36,13 @@ SAFE_MARGIN_MS = 5 * 60 * 1000  # 次の作業を始めるのに必要な残り�
 
 SMALL_APP_RULES = """# この部で作るアプリの決まり（小さなアプリ）
 - 画面は4枚まで。ファイルは全部で10個まで
-- 画面：HTML / CSS / JavaScript（frontend/index.html の1ページ。必要なら frontend/app.js と frontend/style.css に分ける）
-- 裏側：Python 3.12 の Lambda 1つ（backend/app.py）。画面からは Lambda の関数 URL で呼ぶ
-- データ：DynamoDB（オンデマンド）
-- インフラ：AWS SAM（template.yaml）。権限は必要最小限
+- 画面：HTML / CSS / JavaScript（backend/static/index.html の1ページ。必要なら backend/static/app.js と style.css に分ける）
+- 裏側：Python 3.12 の Lambda 1つ（backend/app.py、ハンドラーは app.lambda_handler）。
+  GET / では backend/static/index.html を返し、API は /api/... で受ける。Lambda の関数 URL（認証なし）で公開する
+- データ：DynamoDB（オンデマンド）。表の名前は環境変数で Lambda に渡す
+- インフラ：AWS SAM（template.yaml。CodeUri は backend/、Runtime は python3.12）。権限は必要最小限。
+  Outputs に AppUrl（関数 URL）を必ず出す。表やバケットに固定の名前を付けない（同じアカウントに何個も作れるように）
+- boto3 以外のライブラリを使うときは backend/requirements.txt に書く
 - 外部の有料サービスや、API キーが必要なサービスは使わない
 - ログインが必要そうなら、作らずに「確認事項」として部長に聞く
 """
@@ -72,6 +75,9 @@ def kick(project_id):
 
 
 def lambda_handler(event, context):
+    if event.get("source") == "aws.codebuild":  # D5：デプロイ（CodeBuild）が終わった知らせ
+        import dept_deploy
+        return dept_deploy.handle_build(event)
     project_id = event.get("project_id", "")
     run_id = uuid.uuid4().hex
     if not project_id or not dp.try_lock(project_id, run_id):
@@ -325,7 +331,7 @@ def do_design(item):
         f"最後に、作るファイルの一覧を ```json のコードブロックで、次の形で書いてください（{MAX_FILES}個まで）。\n"
         '{"files": [{"path": "backend/app.py", "owner": "back", "purpose": "API の本体"}, ...]}\n'
         "owner は front（画面）/ back（裏側の Python）/ infra（template.yaml）のどれか。"
-        "template.yaml と backend/app.py と frontend/index.html は必ず入れる。テストと README は入れない。\n\n"
+        "template.yaml と backend/app.py と backend/static/index.html は必ず入れる。テストと README は入れない。\n\n"
         f"# 要件定義書\n{req}\n\n# 部長からのコメント・指示\n{boss_notes(item)}"
         + (f"\n\n# 部長からのやり直しの指示（必ず反映する）\n{redo}" if redo else "")
         + REPORT_RULE
@@ -356,7 +362,8 @@ def clean_plan(raw):
             continue
         owner = f.get("owner") if f.get("owner") in ("front", "back", "infra") else (
             "infra" if path.endswith((".yaml", ".yml", ".toml")) else
-            "front" if path.startswith("frontend/") or path.endswith((".html", ".css", ".js")) else "back")
+            "front" if path.startswith(("frontend/", "backend/static/")) or path.endswith((".html", ".css", ".js"))
+            else "back")
         plan.append({"path": path, "owner": owner, "purpose": str(f.get("purpose", ""))[:200]})
         seen.add(path)
         if len(plan) >= MAX_FILES:
@@ -475,6 +482,8 @@ def do_test(item):
     prompt = (
         "設計書とコードを読んで、pytest のテストを書いてください（tests/test_app.py の1ファイル）。\n"
         "AWS には本当にはつながず、boto3 の呼び出しは unittest.mock で置き換えてください。"
+        "テストは PYTHONPATH に backend を入れて動かすので、`import app` で backend/app.py を読み込んでください。"
+        "環境変数（表の名前など）は、import の前に os.environ に入れておいてください。"
         "正常な入力だけでなく、空・長すぎる・おかしな形の入力も必ず試してください。\n"
         "テストの完全な中身を1つのコードブロックで書き、そのあとにテストの観点を箇条書きで書いてください。\n\n"
         f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# コード\n{code_bundle(item)}"

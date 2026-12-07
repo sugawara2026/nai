@@ -246,3 +246,27 @@ def test_lessons_are_capped(monkeypatch):
     out = dt.save_lessons([{"text": f"学び{i}"} for i in range(50)] + [{"text": "   "}])
     assert len(out) == dt.MAX_LESSONS and out[-1]["text"] == "学び49"
     assert saved["item"]["key"] == dt.MEMORY_KEY
+
+
+# ---- AIデジタル部：デプロイ ----
+
+def test_deploy_names_and_script():
+    import os
+
+    import dept_deploy as dd
+    n = dd.names("0123456789abcdef0123456789abcdef")
+    assert n == {"stack": "dept-01234567", "repo": "nai-dept-01234567"}
+    assert os.path.exists(dd.SCRIPT_PATH)
+    src = open(dd.SCRIPT_PATH, encoding="utf-8").read()
+    assert "SECRETS" in src  # トークンをログに出さない
+
+
+def test_build_script_masks_token():
+    import importlib.util
+
+    import dept_deploy as dd
+    spec = importlib.util.spec_from_file_location("nai_build", dd.SCRIPT_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.SECRETS.append("ghp_abc")
+    assert mod.mask("push https://x:ghp_abc@github.com") == "push https://x:***@github.com"

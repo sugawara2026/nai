@@ -571,7 +571,7 @@
     </div>
     <div id="dprojects" hidden></div>
     <div id="dtalks" hidden></div>
-    <p class="hint2">AWS への自動デプロイと、Qwen と Claude の対決は、これから順に追加します（D5〜D6）。</p>
+    <p class="hint2">Qwen と Claude の対決（D6）は、これから追加します。</p>
     <div class="dlg-buttons">
       <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
     </div>
@@ -1648,9 +1648,49 @@
         box.append((owner ? owner.name + "さん" : "部員") + (pj.working_on ? "：" + pj.working_on + "…" : "が作業の準備をしています…"));
       } else if (pj.status === "完了") {
         box.className = "done";
-        p("完成しました。成果物をダウンロードして、中身を確かめてください。");
+        const d = pj.deploy || {};
         const row = document.createElement("div"); row.className = "row";
-        row.append(btn("⬇ zip でダウンロード", "primary", () => { location.href = "/api/dept/projects/" + pj.id + "/zip"; }));
+        const zipBtn = btn("⬇ zip でダウンロード", "", () => { location.href = "/api/dept/projects/" + pj.id + "/zip"; });
+        const link = (label, url) => {
+          const a = document.createElement("a");
+          a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = label;
+          const div = document.createElement("div"); div.appendChild(a); box.appendChild(div);
+        };
+        if (d.state === "running" || d.state === "deleting") {
+          box.className = "run";
+          box.innerHTML = '<span class="spin">⚙️</span> ';
+          box.append(d.state === "running"
+            ? "大地さんがデプロイしています…（テスト → GitHub → AWS。5〜10分ほど）"
+            : "大地さんがアプリを片付けています…");
+          return;
+        }
+        if (d.state === "ok") {
+          p("🚀 公開中です（部専用の AWS アカウント）。");
+          if (d.app_url) link("🌐 アプリを開く：" + d.app_url, d.app_url);
+          if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
+          row.append(btn("🔁 もう一度デプロイ", "", () => confirmDeploy(false)),
+                     btn("🗑 アプリを片付ける", "", () => {
+                       if (confirm("AWS 上のアプリを消しますか？（データも消えます。GitHub とこの画面の成果物は残ります）")) pjAction("teardown", {});
+                     }), zipBtn);
+        } else if (d.state === "tests_failed") {
+          box.className = "pause";
+          p("テストが通らなかったので、デプロイを止めています。");
+          if (d.log) { const pre = document.createElement("pre"); pre.style.cssText = "max-height:120px;overflow:auto;font-size:11px;white-space:pre-wrap"; pre.textContent = d.log.slice(-1500); box.appendChild(pre); }
+          row.append(btn("🔧 直してもらう", "primary", () => pjAction("fixtests", {})),
+                     btn("テストを飛ばしてデプロイ", "", () => confirmDeploy(true)), zipBtn);
+        } else if (d.state === "failed") {
+          box.className = "pause";
+          p("デプロイ（または片付け）に失敗しました。ログの最後を確かめてください。");
+          if (d.log) { const pre = document.createElement("pre"); pre.style.cssText = "max-height:120px;overflow:auto;font-size:11px;white-space:pre-wrap"; pre.textContent = d.log.slice(-1500); box.appendChild(pre); }
+          if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
+          row.append(btn("🔁 もう一度デプロイ", "primary", () => confirmDeploy(false)),
+                     btn("🗑 片付ける", "", () => pjAction("teardown", {})), zipBtn);
+        } else {
+          p(d.state === "deleted" ? "アプリは片付け済みです。もう一度公開することもできます。"
+                                  : "完成しました。成果物を確かめて、よければデプロイしてください。");
+          if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
+          row.append(btn("🚀 デプロイ", "primary", () => confirmDeploy(false)), zipBtn);
+        }
         box.appendChild(row);
       } else {
         box.hidden = true;
@@ -1813,6 +1853,11 @@
       if (!confirm("この記録を削除しますか？")) return;
       try { await api("DELETE", "/api/dept/talks/" + openTalk.id); tkdlg.close(); await loadTalks(); } catch (err) { alert(err.message); }
     });
+    function confirmDeploy(skip) {
+      if (!confirm("部専用の AWS アカウントにデプロイしますか？" + (skip ? "（テストは飛ばします）" : "")
+                   + "\n・GitHub に非公開リポジトリを作って保存します\n・CodeBuild の料金が1回 3〜5円ほどかかります")) return;
+      pjAction("deploy", { skip_tests: skip });
+    }
     async function pjAction(action, body) {
       try {
         renderProject((await api("POST", "/api/dept/projects/" + openProject.id + "/" + action, body)).project);
@@ -1829,7 +1874,8 @@
     let pjTimer = null;
     function schedulePjRefresh(pj) {
       clearTimeout(pjTimer);
-      if (pj.status !== "進行中") return;
+      const deploying = pj.deploy && (pj.deploy.state === "running" || pj.deploy.state === "deleting");
+      if (pj.status !== "進行中" && !deploying) return;
       pjTimer = setTimeout(async () => {
         if (!pjdlg.open || !openProject || openProject.id !== pj.id) return;
         try {
