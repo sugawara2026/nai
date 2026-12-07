@@ -5,7 +5,7 @@ zip の中身:  _nai_build.py（このファイル）と app/（部が作った�
   MODE            deploy（テスト → GitHub → デプロイ）/ delete（片付け）
   PROJECT_ID      案件の ID
   STACK_NAME      部のアカウントに作るスタックの名前
-  TARGET_ROLE_ARN 部のアカウントで借りる役割（OrganizationAccountAccessRole）
+  TARGET_ROLE_ARN 部のアカウントで借りる役割（nai-dept-deploy）
   REPO_NAME       GitHub の非公開リポジトリの名前
   TOKEN_PARAM     GitHub のトークンを入れた Parameter Store の名前
   RESULT_BUCKET / RESULT_KEY  結果（result.json）を置く場所（NAI のアカウント）

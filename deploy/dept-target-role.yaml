@@ -1,0 +1,43 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  NAI v13 D5 - Role in the AI Digital Dept project (a separate AWS account) that lets
+  NAI's build job (CodeBuild role nai-DeptBuildRole-*) deploy and delete dept apps here.
+  Deploy this stack once, signed in to the DEPT project (not the NAI project).
+
+# Keep this file ASCII only (AWS CLI on Windows reads it as cp932).
+# Usage (once, in the nai folder):
+#   aws login --profile dept            (choose the new dept project in the browser)
+#   aws cloudformation deploy --template-file deploy/dept-target-role.yaml --stack-name nai-dept-target
+#     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides NaiAccountId=<12 digits of NAI account>
+#     --profile dept --region ap-northeast-1
+
+Parameters:
+  NaiAccountId:
+    Type: String
+    AllowedPattern: "[0-9]{12}"
+    Description: AWS account ID of the NAI project (where nai-dept-build runs)
+
+Resources:
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: nai-dept-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${NaiAccountId}:root"
+            Action: sts:AssumeRole
+            Condition:
+              # Only NAI's build job role can use this role
+              ArnLike:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${NaiAccountId}:role/nai-DeptBuildRole-*"
+      ManagedPolicyArns:
+        # This account holds only the dept's apps, so the build job may manage everything here
+        - arn:aws:iam::aws:policy/AdministratorAccess
+
+Outputs:
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn

@@ -2,7 +2,8 @@
 
 - 部長が「🚀 デプロイ」を押すと、成果物を zip にして S3 に置き、CodeBuild（nai-dept-build）を動かす
 - CodeBuild の中では nai_build_script.py が、テスト → GitHub の非公開リポジトリに保存 → sam deploy を行う
-  部のアカウントには、Organizations が作った OrganizationAccountAccessRole を借りて入る
+  部のアカウント（新しい登録方式では「部のプロジェクト」）には、deploy/dept-target-role.yaml で作った
+  役割 nai-dept-deploy を借りて入る（NAI のビルド係の役割からしか借りられない）
 - 終わると EventBridge が作業係（dept_work.lambda_handler）を起こし、handle_build() が結果を案件に書く
 - 「🗑 アプリを片付ける」では、同じ CodeBuild でスタックを消す（GitHub のリポジトリは残す）
 - テストが通らなかったら、白石さんに直してもらうか（fix_from_tests）、テストを飛ばしてデプロイできる
@@ -23,6 +24,7 @@ JST = timezone(timedelta(hours=9))
 BUILD_PROJECT = os.environ.get("NAI_DEPT_BUILD_PROJECT", "nai-dept-build")
 ACCOUNT_PARAM = os.environ.get("NAI_DEPT_ACCOUNT_PARAM", "/nai/dept-account-id")
 TOKEN_PARAM = "/nai/github-token"
+TARGET_ROLE_NAME = "nai-dept-deploy"
 SCRIPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nai_build_script.py")
 
 DEPLOY_STATES = {
@@ -85,7 +87,7 @@ def start(project_id, mode="deploy", skip_tests=False):
     s3.delete_object(Bucket=files.bucket(), Key=result_key)
     env = {
         "MODE": mode, "PROJECT_ID": project_id, "STACK_NAME": n["stack"], "REPO_NAME": n["repo"],
-        "TARGET_ROLE_ARN": f"arn:aws:iam::{account}:role/OrganizationAccountAccessRole",
+        "TARGET_ROLE_ARN": f"arn:aws:iam::{account}:role/{TARGET_ROLE_NAME}",
         "TOKEN_PARAM": TOKEN_PARAM, "RESULT_BUCKET": files.bucket(), "RESULT_KEY": result_key,
         "SRC_S3": f"s3://{files.bucket()}/{key}", "SKIP_TESTS": "1" if skip_tests else "0",
     }

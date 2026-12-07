@@ -188,11 +188,11 @@ Resources:
                 Action:
                   - ssm:GetParameter
                 Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nai/github-token"
-              # 部専用のアカウントにだけ入る（Organizations が作った役割を借りる）
+              # 部専用のアカウント（部のプロジェクト）にだけ入る（deploy/dept-target-role.yaml で作った役割を借りる）
               - Effect: Allow
                 Action:
                   - sts:AssumeRole
-                Resource: arn:aws:iam::*:role/OrganizationAccountAccessRole
+                Resource: arn:aws:iam::*:role/nai-dept-deploy
 
   DeptBuildProject:
     Type: AWS::CodeBuild::Project
