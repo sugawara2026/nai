@@ -225,6 +225,26 @@
       display: flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0; }
     .hitem .who { font-size: 11px; color: #78716c; }
     .hitem .txt { white-space: pre-wrap; line-height: 1.6; }
+    #pjaction { border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 13px; }
+    #pjaction.wait { background: #fef3c7; border: 1px solid #fcd34d; }
+    #pjaction.pause { background: #fee2e2; border: 1px solid #fca5a5; }
+    #pjaction.run { background: #eff6ff; border: 1px solid #bfdbfe; }
+    #pjaction.done { background: #dcfce7; border: 1px solid #86efac; }
+    #pjaction .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    #pjaction button { padding: 6px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    #pjaction button.primary { background: #1d4ed8; color: #fff; border: none; }
+    #pjaction textarea { width: 100%; height: 60px; margin-top: 6px; box-sizing: border-box; }
+    .spin { display: inline-block; animation: spin 1.2s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #pjarts { font-size: 13px; margin: 6px 0; }
+    #pjarts .grp { color: #78716c; font-size: 11px; margin-top: 4px; }
+    #pjarts a { margin-right: 10px; cursor: pointer; color: #1d4ed8; text-decoration: underline; }
+    #pjcomment { display: flex; gap: 6px; margin-top: 8px; }
+    #pjcomment textarea { flex: 1; height: 44px; padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 13px; }
+    #pjcomment button { padding: 6px 12px; border-radius: 8px; border: none; background: #1d4ed8; color: #fff; cursor: pointer; }
+    #avdlg { width: min(900px, 96vw); }
+    #avtext { max-height: 70vh; overflow: auto; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px;
+      padding: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
     #praddfile { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
     #prfiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
     #prfiles span { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 2px 8px; }
@@ -533,7 +553,7 @@
     <div id="dgrid"></div>
     </div>
     <div id="dprojects" hidden></div>
-    <p class="hint2">部員が案件の作業を進める仕組み・会議・自動デプロイは、これから順に追加します（D3〜D6）。</p>
+    <p class="hint2">会議・自動デプロイ・Qwen と Claude の対決は、これから順に追加します（D4〜D6）。</p>
     <div class="dlg-buttons">
       <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
     </div>
@@ -567,13 +587,27 @@
   <dialog id="pjdlg">
     <div class="hhead"><h2 id="pjtitle"></h2><span id="pjstatus" class="pstatus"></span></div>
     <div class="steps" id="pjsteps"></div>
+    <div id="pjaction" hidden></div>
     <dl id="pjinfo"></dl>
+    <div id="pjarts"></div>
     <div id="pjhist"></div>
+    <div id="pjcomment">
+      <textarea id="pjctext" maxlength="2000" placeholder="部員へのコメント・指示（質問への答えなど）"></textarea>
+      <button type="button" id="pjcsend">送る</button>
+    </div>
     <div class="dlg-buttons">
       <button type="button" id="pjdelete">削除</button>
       <button type="button" id="pjcancel">中止する</button>
       <button type="button" id="pjedit" style="margin-left:auto">依頼を直す</button>
       <button type="button" class="primary" id="pjclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="avdlg">
+    <div class="hhead"><h2 id="avtitle"></h2></div>
+    <div id="avtext"></div>
+    <div class="dlg-buttons">
+      <button type="button" class="primary" id="avclose" style="margin-left:auto">閉じる</button>
     </div>
   </dialog>
 
@@ -1504,6 +1538,8 @@
         const dd = document.createElement("dd"); dd.textContent = v;
         info.append(dt, dd);
       }
+      renderAction(pj);
+      renderArtifacts(pj);
       const hist = document.getElementById("pjhist");
       hist.innerHTML = "";
       for (const h of pj.history || []) {
@@ -1523,6 +1559,122 @@
       const closed = pj.status === "完了" || pj.status === "中止";
       document.getElementById("pjcancel").hidden = closed;
       document.getElementById("pjedit").hidden = closed;
+      document.getElementById("pjcomment").hidden = closed;
+      schedulePjRefresh(pj);
+    }
+
+    // 部長の操作の欄（承認待ち・一時停止・作業中・完成）
+    function renderAction(pj) {
+      const box = document.getElementById("pjaction");
+      box.innerHTML = ""; box.className = ""; box.hidden = false;
+      const owner = memberById(pj.owner_id);
+      const p = (t) => { const d = document.createElement("div"); d.textContent = t; box.appendChild(d); return d; };
+      const btn = (label, cls, fn) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = label; if (cls) b.className = cls;
+        b.addEventListener("click", fn);
+        return b;
+      };
+      if (pj.status === "承認待ち") {
+        box.className = "wait";
+        p("「" + pj.stage + "」が終わりました。下の成果物を確かめて、承認するか、やり直しを頼んでください。");
+        const ta = document.createElement("textarea");
+        ta.placeholder = "やり直してほしい点（やり直しのときだけ）";
+        box.appendChild(ta);
+        const row = document.createElement("div"); row.className = "row";
+        row.append(
+          btn("✅ 承認して次へ", "primary", () => pjAction("approve", {})),
+          btn("↩ やり直しを頼む", "", () => {
+            if (!ta.value.trim()) { alert("やり直してほしい点を書いてください。"); ta.focus(); return; }
+            pjAction("redo", { reason: ta.value });
+          }));
+        box.appendChild(row);
+      } else if (pj.status === "一時停止") {
+        box.className = "pause";
+        const row = document.createElement("div"); row.className = "row";
+        if (pj.pause_reason === "budget") {
+          p("上限金額に達したので止まっています。続けるときは「依頼を直す」で上限金額を上げてください（自動で再開します）。");
+        } else if (pj.pause_reason === "rework") {
+          p("レビューの差し戻しが上限に達したので止まっています。レビュー結果を見て決めてください。");
+          row.append(btn("▶ 指示を足して再開", "primary", () => pjAction("resume", {})),
+                     btn("このまま完成にする", "", () => pjAction("finish", {})));
+        } else {
+          p("エラーで止まっています。時間をおいて再開してください。");
+          row.append(btn("▶ 再開", "primary", () => pjAction("resume", {})));
+        }
+        if (row.children.length) box.appendChild(row);
+      } else if (pj.status === "進行中") {
+        box.className = "run";
+        box.innerHTML = '<span class="spin">⚙️</span> ';
+        box.append((owner ? owner.name + "さん" : "部員") + (pj.working_on ? "：" + pj.working_on + "…" : "が作業の準備をしています…"));
+      } else if (pj.status === "完了") {
+        box.className = "done";
+        p("完成しました。成果物をダウンロードして、中身を確かめてください。");
+        const row = document.createElement("div"); row.className = "row";
+        row.append(btn("⬇ zip でダウンロード", "primary", () => { location.href = "/api/dept/projects/" + pj.id + "/zip"; }));
+        box.appendChild(row);
+      } else {
+        box.hidden = true;
+      }
+    }
+    function renderArtifacts(pj) {
+      const box = document.getElementById("pjarts");
+      box.innerHTML = "";
+      if (!pj.artifacts || !pj.artifacts.length) return;
+      const head = document.createElement("div");
+      head.innerHTML = "<b>成果物</b> ";
+      const z = document.createElement("a");
+      z.textContent = "まとめて zip"; z.href = "/api/dept/projects/" + pj.id + "/zip";
+      head.appendChild(z);
+      box.appendChild(head);
+      let last = "";
+      for (const a of pj.artifacts) {
+        if (a.stage !== last) {
+          const g = document.createElement("div"); g.className = "grp"; g.textContent = a.stage;
+          box.appendChild(g); last = a.stage;
+        }
+        const link = document.createElement("a");
+        const by = memberById(a.by);
+        link.textContent = (a.path.startsWith("drafts/") ? "📝 下書き：" + a.path.slice(7) : "📄 " + a.path);
+        link.title = (by ? by.name + "　" : "") + a.at.slice(5, 16).replace("T", " ");
+        link.addEventListener("click", () => viewArtifact(pj.id, a.path));
+        box.appendChild(link);
+      }
+    }
+    async function viewArtifact(id, path) {
+      try {
+        const r = await api("GET", "/api/dept/projects/" + id + "/artifact?path=" + encodeURIComponent(path));
+        document.getElementById("avtitle").textContent = r.path;
+        document.getElementById("avtext").textContent = r.text;
+        document.getElementById("avdlg").showModal();
+      } catch (err) { alert(err.message); }
+    }
+    document.getElementById("avclose").addEventListener("click", () => document.getElementById("avdlg").close());
+    async function pjAction(action, body) {
+      try {
+        renderProject((await api("POST", "/api/dept/projects/" + openProject.id + "/" + action, body)).project);
+        loadProjects();
+      } catch (err) { alert(err.message); }
+    }
+    document.getElementById("pjcsend").addEventListener("click", async () => {
+      const ta = document.getElementById("pjctext");
+      if (!ta.value.trim()) return;
+      await pjAction("comment", { text: ta.value });
+      ta.value = "";
+    });
+    // 作業中は、10秒ごとに案件の画面を新しくする
+    let pjTimer = null;
+    function schedulePjRefresh(pj) {
+      clearTimeout(pjTimer);
+      if (pj.status !== "進行中") return;
+      pjTimer = setTimeout(async () => {
+        if (!pjdlg.open || !openProject || openProject.id !== pj.id) return;
+        try {
+          const keepScroll = document.getElementById("pjctext").value;
+          renderProject((await api("GET", "/api/dept/projects/" + pj.id)).project);
+          document.getElementById("pjctext").value = keepScroll;
+        } catch (err) { /* 次の回にまた試す */ }
+      }, 10000);
     }
     async function showProject(id) {
       try {

@@ -194,3 +194,30 @@ def test_project_stages_have_owners():
     for stage in dp.STAGES:
         assert dp.STAGE_OWNERS[stage] in ids
     assert set(dp.APPROVAL_STAGES) <= set(dp.STAGES)
+
+
+# ---- AIデジタル部：部員の作業 ----
+
+def test_work_parsers():
+    import dept_work as dw
+    text = "説明\n```python\nprint(1)\n```\n" + dw.REPORT_MARK + "\nできた！"
+    body, report = dw.split_report(text)
+    assert report == "できた！" and dw.code_block(body) == "print(1)\n"
+    assert dw.json_block('結果\n```json\n{"verdict": "pass"}\n```') == {"verdict": "pass"}
+    assert dw.json_block("```json\n{壊れた\n```") is None
+
+
+def test_work_plan_is_safe():
+    import dept_work as dw
+    plan = dw.clean_plan([
+        {"path": "backend/app.py", "owner": "back"},
+        {"path": "../secret", "owner": "back"},
+        {"path": "/etc/passwd"},
+        {"path": "docs/x.md"},
+        {"path": "frontend/index.html"},
+        {"path": "template.yaml"},
+        {"path": "backend/app.py"},
+    ])
+    assert [f["path"] for f in plan] == ["backend/app.py", "etc/passwd", "frontend/index.html", "template.yaml"]
+    assert {f["path"]: f["owner"] for f in plan}["template.yaml"] == "infra"
+    assert len(dw.clean_plan([{"path": f"f{i}.py"} for i in range(30)])) == dw.MAX_FILES

@@ -23,6 +23,7 @@ import butler
 import config
 import dept
 import dept_projects
+import dept_work
 import files
 import household
 import outing
@@ -769,16 +770,22 @@ def dept_projects_create():
         usage = res.get("usage", {})
         cost = config.cost_micro_usd(model, usage.get("inputTokens", 0), usage.get("outputTokens", 0))
         store.add_monthly_usage(cost)
-        dept_projects.add_history(item, leader["id"], leader["name"], text or "受け付けました。")
-        dept_projects.add_cost(item, cost)
-        item = dept_projects._put(item)
+        dept_projects.append_history(item["project_id"], leader["id"], leader["name"], text or "受け付けました。")
+        dept_projects.add_cost_atomic(item["project_id"], cost)
     except (BotoCoreError, ClientError, StopIteration) as e:
         app.logger.warning("Leader ack failed: %s", e)
     try:
+        item = dept_projects.get(item["project_id"])
         last = item["history"][-1]["text"]
         dept_projects.notify("new project", f"新しい案件「{item['title']}」を受け付けました。\n\n{last}")
     except (BotoCoreError, ClientError) as e:
         app.logger.warning("Notify failed: %s", e)
+    # 部員の作業を裏で始める（要件定義へ）
+    try:
+        if item["status"] == "進行中":
+            dept_work.kick(item["project_id"])
+    except (BotoCoreError, ClientError) as e:
+        app.logger.warning("Kick failed: %s", e)
     return jsonify(project=_project_out(item, with_history=True))
 
 
@@ -789,6 +796,7 @@ def dept_project_one(project_id):
         return jsonify(error="案件の指定が正しくありません。"), 400
     try:
         if request.method == "DELETE":
+            dept_work.delete_artifacts(project_id)
             dept_projects.delete(project_id)
             return jsonify(ok=True)
         if request.method == "PUT":
@@ -796,7 +804,9 @@ def dept_project_one(project_id):
             for fid in values.get("file_ids") or []:
                 if not valid_id(str(fid)) or not files.get(str(fid)):
                     return jsonify(error="参考ファイルが見つかりません。"), 400
-            item = dept_projects.update_basic(project_id, values)
+            item, resumed = dept_projects.update_basic(project_id, values)
+            if resumed:
+                dept_work.kick(project_id)
         else:
             item = dept_projects.get(project_id)
     except ValueError as e:
@@ -820,6 +830,71 @@ def dept_project_cancel(project_id):
     if not item:
         return jsonify(error="その案件は見つかりません。"), 404
     return jsonify(project=_project_out(item, with_history=True))
+
+
+@app.post("/api/dept/projects/<project_id>/<action>")
+@login_required
+def dept_project_action(project_id, action):
+    """部長の操作：承認 / やり直し / コメント / 再開 / このまま完成"""
+    if not valid_id(project_id) or action not in ("approve", "redo", "comment", "resume", "finish"):
+        return jsonify(error="操作の指定が正しくありません。"), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        if action == "approve":
+            dept_work.approve(project_id)
+        elif action == "redo":
+            dept_work.redo(project_id, data.get("reason"))
+        elif action == "resume":
+            dept_work.resume(project_id)
+        elif action == "finish":
+            dept_work.finish_anyway(project_id)
+        else:
+            text = str(data.get("text", "")).strip()[:2000]
+            if not text:
+                return jsonify(error="コメントを入力してください。"), 400
+            if not dept_projects.get(project_id):
+                return jsonify(error="その案件は見つかりません。"), 404
+            dept_projects.append_history(project_id, "", "部長", text)
+        item = dept_projects.get(project_id)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "AWS")
+    return jsonify(project=_project_out(item, with_history=True))
+
+
+@app.get("/api/dept/projects/<project_id>/artifact")
+@login_required
+def dept_project_artifact(project_id):
+    """成果物を1つ読む（?path=docs/requirements.md）"""
+    path = request.args.get("path", "")
+    if not valid_id(project_id):
+        return jsonify(error="案件の指定が正しくありません。"), 400
+    try:
+        item = dept_projects.get(project_id)
+        if not item or path not in (item.get("artifacts") or {}):
+            return jsonify(error="その成果物は見つかりません。"), 404
+        return jsonify(path=path, text=dept_work.read_artifact(project_id, path))
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "S3")
+
+
+@app.get("/api/dept/projects/<project_id>/zip")
+@login_required
+def dept_project_zip(project_id):
+    """成果物をまとめて zip でダウンロードする"""
+    if not valid_id(project_id):
+        return jsonify(error="案件の指定が正しくありません。"), 400
+    try:
+        item = dept_projects.get(project_id)
+        if not item or not item.get("artifacts"):
+            return jsonify(error="ダウンロードできる成果物がまだありません。"), 404
+        data = dept_work.make_zip(item)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "S3")
+    name = "dept-" + datetime.now(JST).strftime("%Y%m%d") + "-" + project_id[:8] + ".zip"
+    return Response(data, mimetype="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
 
 
 # ---- 出張の予定（v11） ----

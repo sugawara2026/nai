@@ -5,7 +5,9 @@
 - 部長の承認は「要件定義」と「設計」が終わったときの2回
 - 差し戻し（やり直し）は、同じ段階で2回まで。超えたら止めて部長に相談する
 - 上限金額（円）は案件ごと。8割で知らせ、超えそうなら止めて部長の判断を待つ
-- 実際に部員が作業を進める仕組みは D3 で作る
+- 部員が作業を進める仕組み（D3）は dept_work.py。作業中に部長がコメントや上限金額を変えても
+  消えないように、保存は「必要な項目だけ書き換える」（update_item）で行う
+- 成果物（文書・コード）は S3 の dept/<案件ID>/ に置き、案件には一覧（artifacts）だけを持つ
 """
 import os
 import uuid
@@ -104,6 +106,8 @@ def create(values):
         "rework": {},
         "approvals": {s: "" for s in APPROVAL_STAGES},
         "history": [{"at": now, "member_id": "", "name": "部長", "text": "依頼を出しました。"}],
+        "artifacts": {},
+        "running": "",
         "created_at": now,
         "updated_at": now,
     }
@@ -134,22 +138,26 @@ def _put(item):
 
 
 def update_basic(project_id, values):
-    """依頼の内容（案件名・作りたいもの・使う人・上限金額・期限・参考ファイル）を直す"""
+    """依頼の内容（案件名・作りたいもの・使う人・上限金額・期限・参考ファイル）を直す。
+    上限金額を上げて止まっていた案件が再開できるようになったら、resumed=True を返す"""
     item = get(project_id)
     if not item:
-        return None
+        return None, False
     if item["status"] in ("完了", "中止"):
         raise ValueError("完了・中止した案件は直せません。")
     data = _check(values, partial=True)
-    changed = [k for k in data if data[k] != item.get(k)]
-    item.update(data)
-    if changed:
-        add_history(item, "", "部長", "依頼の内容を直しました。")
-    # 上限金額を上げて、使った金額が上限を下回ったら、止めていた案件を再開できるようにする
-    if "budget_jpy" in data and item["status"] == "一時停止" and cost_jpy(item) < item["budget_jpy"]:
-        item["status"] = "進行中"
-        add_history(item, "", "部長", f"上限金額を {item['budget_jpy']:,}円 に上げて、再開しました。")
-    return _put(item)
+    changed = {k: v for k, v in data.items() if v != item.get(k)}
+    if not changed:
+        return item, False
+    update_fields(project_id, changed)
+    append_history(project_id, "", "部長", "依頼の内容を直しました。")
+    resumed = False
+    if "budget_jpy" in changed and item["status"] == "一時停止" and cost_jpy(item) < changed["budget_jpy"] \
+            and item.get("pause_reason") == "budget":
+        update_fields(project_id, {"status": "進行中", "pause_reason": "", "alerted": False})
+        append_history(project_id, "", "部長", f"上限金額を {changed['budget_jpy']:,}円 に上げました。続けてください。")
+        resumed = True
+    return get(project_id), resumed
 
 
 def cancel(project_id):
@@ -157,9 +165,91 @@ def cancel(project_id):
     if not item:
         return None
     if item["status"] != "中止":
-        item["status"] = "中止"
-        add_history(item, "", "部長", "案件を中止しました。")
-    return _put(item)
+        update_fields(project_id, {"status": "中止"})
+        append_history(project_id, "", "部長", "案件を中止しました。")
+    return get(project_id)
+
+
+# ---- 必要な項目だけ書き換える（作業中の部員と、部長の操作がぶつからないように） ----
+
+def update_fields(project_id, fields):
+    if not fields:
+        return
+    names, values, sets = {"#u": "updated_at"}, {":u": _now()}, ["#u = :u"]
+    for i, (k, v) in enumerate(fields.items()):
+        names[f"#f{i}"] = k
+        values[f":v{i}"] = v
+        sets.append(f"#f{i} = :v{i}")
+    _table().update_item(Key={"project_id": project_id}, UpdateExpression="SET " + ", ".join(sets),
+                         ExpressionAttributeNames=names, ExpressionAttributeValues=values)
+
+
+def append_history(project_id, member_id, name, text):
+    entry = {"at": _now(), "member_id": member_id, "name": name, "text": str(text)[:3000]}
+    _table().update_item(
+        Key={"project_id": project_id},
+        UpdateExpression="SET #h = list_append(if_not_exists(#h, :empty), :e), #u = :u",
+        ExpressionAttributeNames={"#h": "history", "#u": "updated_at"},
+        ExpressionAttributeValues={":e": [entry], ":empty": [], ":u": _now()},
+    )
+
+
+def set_artifact(project_id, path, meta):
+    """成果物の一覧に1つ足す（同じ名前なら上書き）"""
+    _table().update_item(
+        Key={"project_id": project_id},
+        UpdateExpression="SET #a = if_not_exists(#a, :empty)",
+        ExpressionAttributeNames={"#a": "artifacts"}, ExpressionAttributeValues={":empty": {}},
+    )
+    _table().update_item(
+        Key={"project_id": project_id},
+        UpdateExpression="SET #a.#p = :m",
+        ExpressionAttributeNames={"#a": "artifacts", "#p": path}, ExpressionAttributeValues={":m": meta},
+    )
+
+
+def add_cost_atomic(project_id, micro_usd):
+    """料金を足して、上限の8割・上限到達を確かめる。知らせる文を返す（なければ空）"""
+    res = _table().update_item(
+        Key={"project_id": project_id}, UpdateExpression="ADD cost_micro_usd :c",
+        ExpressionAttributeValues={":c": int(micro_usd)}, ReturnValues="ALL_NEW")
+    item = res["Attributes"]
+    used, budget = cost_jpy(item), int(item["budget_jpy"])
+    if used >= budget and item["status"] in ("進行中", "承認待ち"):
+        update_fields(project_id, {"status": "一時停止", "pause_reason": "budget"})
+        msg = f"使った金額（約{used:.0f}円）が上限金額（{budget:,}円）に達したので、作業を止めました。"
+        append_history(project_id, "m01", "真田 誠一", msg + "続けるときは「依頼を直す」で上限金額を上げてください。")
+        return msg
+    if used >= budget * ALERT_RATIO and not item.get("alerted"):
+        update_fields(project_id, {"alerted": True})
+        msg = f"使った金額が約{used:.0f}円になり、上限金額（{budget:,}円）の8割を超えました。"
+        append_history(project_id, "m01", "真田 誠一", msg)
+        return msg
+    return ""
+
+
+def try_lock(project_id, run_id, stale_minutes=20):
+    """作業の番を取る（同じ案件を2つの作業が同時に進めないように）。取れたら True"""
+    stale = (datetime.now(JST) - timedelta(minutes=stale_minutes)).isoformat(timespec="seconds")
+    try:
+        _table().update_item(
+            Key={"project_id": project_id},
+            UpdateExpression="SET running = :r, running_since = :t",
+            ConditionExpression="attribute_not_exists(running) OR running = :e OR running = :r OR running_since < :s",
+            ExpressionAttributeValues={":r": run_id, ":t": _now(), ":e": "", ":s": stale},
+        )
+        return True
+    except _table().meta.client.exceptions.ConditionalCheckFailedException:
+        return False
+
+
+def unlock(project_id, run_id):
+    try:
+        _table().update_item(
+            Key={"project_id": project_id}, UpdateExpression="SET running = :e, working_on = :e",
+            ConditionExpression="running = :r", ExpressionAttributeValues={":e": "", ":r": run_id})
+    except _table().meta.client.exceptions.ConditionalCheckFailedException:
+        pass
 
 
 def delete(project_id):
@@ -181,6 +271,7 @@ def add_cost(item, micro_usd):
     used, budget = cost_jpy(item), int(item["budget_jpy"])
     if used >= budget and item["status"] == "進行中":
         item["status"] = "一時停止"
+        item["pause_reason"] = "budget"
         msg = f"使った金額（約{used:.0f}円）が上限金額（{budget:,}円）に達したので、作業を止めました。"
         add_history(item, "m01", "真田 誠一", msg + "続けるときは上限金額を上げてください。")
         return msg
@@ -208,7 +299,14 @@ def public(item, with_history=False):
         "cost_jpy": round(cost_jpy(item), 1),
         "approvals": dict(item.get("approvals", {})),
         "rework": {k: int(v) for k, v in item.get("rework", {}).items()},
-        "owner_id": STAGE_OWNERS.get(stage, "m01"),
+        "owner_id": item.get("working_member") or STAGE_OWNERS.get(stage, "m01"),
+        "running": bool(item.get("running")),
+        "working_on": item.get("working_on", ""),
+        "pause_reason": item.get("pause_reason", ""),
+        "artifacts": sorted(
+            [{"path": k, "stage": v.get("stage", ""), "by": v.get("by", ""), "size": int(v.get("size", 0)),
+              "at": v.get("at", "")} for k, v in (item.get("artifacts") or {}).items()],
+            key=lambda a: (STAGES.index(a["stage"]) if a["stage"] in STAGES else 99, a["path"])),
         "created_at": item.get("created_at", ""),
         "updated_at": item.get("updated_at", ""),
     }
@@ -232,8 +330,8 @@ def leader_ack_prompt(item, leader):
         f"あなたは AIデジタル部のリーダー、{leader['name']}です。性格：{leader['personality']}\n"
         "部長から次の依頼が届きました。受け付けたことを部長に伝えてください。\n"
         "- 3〜5文、丁寧語で。最初に依頼の要点を一言でまとめる\n"
-        "- 次は要件定義担当の早瀬 詩織さんがまとめ、部長に確認をお願いする流れであることを伝える\n"
-        "- 気になる点や確認したい点があれば1つだけ質問する（なければ質問しない）\n"
+        "- このあとすぐ要件定義担当の早瀬 詩織さんが要件定義書にまとめ、できたら部長に確認をお願いする流れを伝える\n"
+        "- 気になる点があれば「要件定義書の確認事項に入れておきます」と伝える（ここでは質問しない）\n"
         "- 見出しや箇条書きは使わない\n\n"
         f"案件名：{item['title']}\n作りたいもの：{item['request']}\n使う人：{item['users']}\n"
         f"上限金額：{int(item['budget_jpy']):,}円\n期限：{item.get('deadline') or 'なし'}\n"

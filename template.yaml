@@ -42,6 +42,7 @@ Resources:
           NAI_SETTINGS_TABLE: !Ref SettingsTable
           NAI_HOUSEHOLD_TABLE: !Ref HouseholdTable
           NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
+          NAI_DEPT_WORKER: nai-dept-worker
           NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
@@ -78,11 +79,54 @@ Resources:
             TableName: !Ref HouseholdTable
         - DynamoDBCrudPolicy:
             TableName: !Ref DeptProjectsTable
+        - LambdaInvokePolicy:
+            FunctionName: nai-dept-worker
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt BriefingTopic.TopicName
         # ファイルの保存先（S3）を読み書きする権限
         - S3CrudPolicy:
             BucketName: !Sub "nai-files-${AWS::AccountId}"
+
+  # AIデジタル部の作業係。案件を1段階ずつ進め、続きがあれば自分をもう一度起動する
+  DeptWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: nai-dept-worker
+      CodeUri: .build/web.zip
+      Handler: dept_work.lambda_handler
+      MemorySize: 512
+      Timeout: 900
+      Environment:
+        Variables:
+          NAI_DEPT_WORKER: nai-dept-worker
+          NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
+          NAI_SETTINGS_TABLE: !Ref SettingsTable
+          NAI_USAGE_TABLE: !Ref UsageTable
+          NAI_FILES_TABLE: !Ref FilesTable
+          NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
+          NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeptProjectsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SettingsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsageTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref FilesTable
+        - S3CrudPolicy:
+            BucketName: !Sub "nai-files-${AWS::AccountId}"
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt BriefingTopic.TopicName
+        - LambdaInvokePolicy:
+            FunctionName: nai-dept-worker
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/*
+                - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
 
   # 毎朝のお知らせ。15分ごとに起動し、設定した時刻になっていれば作って送る
   BriefingFunction:
