@@ -15,6 +15,12 @@ Parameters:
     Type: String
     Description: owner/repo of the NAI repository
     Default: sugawara2026/nai
+  GitHubRepoWithIds:
+    Type: String
+    Description: >-
+      owner@ownerId/repo@repoId. GitHub now puts these immutable IDs in the OIDC subject
+      (see the userName of a failed AssumeRoleWithWebIdentity event in CloudTrail)
+    Default: sugawara2026@365409496/nai@1485375727
   CreateOidcProvider:
     Type: String
     AllowedValues: ["true", "false"]
@@ -54,7 +60,10 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                # Accept both subject formats (with and without the immutable IDs), main branch only
+                token.actions.githubusercontent.com:sub:
+                  - !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                  - !Sub "repo:${GitHubRepoWithIds}:ref:refs/heads/main"
       ManagedPolicyArns:
         # Lambda, DynamoDB, S3, SNS, Cognito, CloudFormation etc. for sam deploy (no IAM)
         - arn:aws:iam::aws:policy/PowerUserAccess
