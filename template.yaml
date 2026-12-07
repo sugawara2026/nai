@@ -41,6 +41,7 @@ Resources:
           NAI_SKILLS_TABLE: !Ref SkillsTable
           NAI_SETTINGS_TABLE: !Ref SettingsTable
           NAI_HOUSEHOLD_TABLE: !Ref HouseholdTable
+          NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
           NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
       Policies:
@@ -75,6 +76,8 @@ Resources:
             TableName: !Ref SettingsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref HouseholdTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeptProjectsTable
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt BriefingTopic.TopicName
         # ファイルの保存先（S3）を読み書きする権限
@@ -147,6 +150,21 @@ Resources:
           KeyType: HASH
         - AttributeName: entry_id
           KeyType: RANGE
+
+  # AIデジタル部の案件
+  DeptProjectsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-dept-projects
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: project_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: project_id
+          KeyType: HASH
 
   # バトラーなどの設定
   SettingsTable:

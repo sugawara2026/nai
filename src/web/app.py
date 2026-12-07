@@ -22,6 +22,7 @@ import agents
 import butler
 import config
 import dept
+import dept_projects
 import files
 import household
 import outing
@@ -718,6 +719,107 @@ def dept_member_update(member_id):
     if not m:
         return jsonify(error="その部員は見つかりません。"), 404
     return jsonify(member=dept.public(m))
+
+
+# ---- AIデジタル部：依頼と案件（v13 D2） ----
+
+def _project_out(item, with_history=False):
+    out = dept_projects.public(item, with_history)
+    if with_history:
+        out["files"] = [files.public(f) for f in (files.get(fid) for fid in out["file_ids"]) if f]
+    return out
+
+
+@app.get("/api/dept/projects")
+@login_required
+def dept_projects_list():
+    try:
+        items = dept_projects.list_all()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(projects=[_project_out(i) for i in items], stages=dept_projects.STAGES,
+                   users_choices=dept_projects.USERS_CHOICES)
+
+
+@app.post("/api/dept/projects")
+@login_required
+def dept_projects_create():
+    """依頼フォームから案件を作る。リーダーが受付のひと言を返し、メールでも知らせる"""
+    values = request.get_json(silent=True) or {}
+    try:
+        for fid in values.get("file_ids") or []:
+            if not valid_id(str(fid)) or not files.get(str(fid)):
+                return jsonify(error="参考ファイルが見つかりません。削除された可能性があります。"), 400
+        item = dept_projects.create(values)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+    # リーダーの受付のひと言（失敗しても案件はできている）
+    try:
+        leader = next(m for m in dept.get_members() if m["id"] == "m01")
+        model = config.find_model(leader["model_id"]) or config.find_model(config.DEFAULT_MODEL_ID)
+        res = bedrock().converse(
+            modelId=model["id"],
+            messages=[{"role": "user", "content": [{"text": dept_projects.leader_ack_prompt(item, leader)}]}],
+            inferenceConfig={"maxTokens": 600},
+        )
+        text = "".join(b.get("text", "") for b in res["output"]["message"]["content"]).strip()
+        usage = res.get("usage", {})
+        cost = config.cost_micro_usd(model, usage.get("inputTokens", 0), usage.get("outputTokens", 0))
+        store.add_monthly_usage(cost)
+        dept_projects.add_history(item, leader["id"], leader["name"], text or "受け付けました。")
+        dept_projects.add_cost(item, cost)
+        item = dept_projects._put(item)
+    except (BotoCoreError, ClientError, StopIteration) as e:
+        app.logger.warning("Leader ack failed: %s", e)
+    try:
+        last = item["history"][-1]["text"]
+        dept_projects.notify("new project", f"新しい案件「{item['title']}」を受け付けました。\n\n{last}")
+    except (BotoCoreError, ClientError) as e:
+        app.logger.warning("Notify failed: %s", e)
+    return jsonify(project=_project_out(item, with_history=True))
+
+
+@app.route("/api/dept/projects/<project_id>", methods=["GET", "PUT", "DELETE"])
+@login_required
+def dept_project_one(project_id):
+    if not valid_id(project_id):
+        return jsonify(error="案件の指定が正しくありません。"), 400
+    try:
+        if request.method == "DELETE":
+            dept_projects.delete(project_id)
+            return jsonify(ok=True)
+        if request.method == "PUT":
+            values = request.get_json(silent=True) or {}
+            for fid in values.get("file_ids") or []:
+                if not valid_id(str(fid)) or not files.get(str(fid)):
+                    return jsonify(error="参考ファイルが見つかりません。"), 400
+            item = dept_projects.update_basic(project_id, values)
+        else:
+            item = dept_projects.get(project_id)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    if not item:
+        return jsonify(error="その案件は見つかりません。"), 404
+    return jsonify(project=_project_out(item, with_history=True))
+
+
+@app.post("/api/dept/projects/<project_id>/cancel")
+@login_required
+def dept_project_cancel(project_id):
+    if not valid_id(project_id):
+        return jsonify(error="案件の指定が正しくありません。"), 400
+    try:
+        item = dept_projects.cancel(project_id)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    if not item:
+        return jsonify(error="その案件は見つかりません。"), 404
+    return jsonify(project=_project_out(item, with_history=True))
 
 
 # ---- 出張の予定（v11） ----

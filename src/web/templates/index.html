@@ -192,6 +192,43 @@
     .mcard .bt button { flex: 1; padding: 5px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; font-size: 12px; }
     .mcard .bt button.primary { background: #1d4ed8; color: #fff; border: none; }
     .mcard .bt button:disabled { opacity: .4; cursor: default; }
+    /* AIデジタル部：案件 */
+    .dtabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid #e7e5e4; }
+    .dtabs button { padding: 6px 14px; border: none; background: none; cursor: pointer; font-size: 14px;
+      border-bottom: 2px solid transparent; color: #78716c; }
+    .dtabs button.on { border-bottom-color: #1d4ed8; color: #1d4ed8; font-weight: bold; }
+    #dprojects { max-height: 68vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    #dprojects .newbtn { align-self: flex-start; padding: 7px 14px; border-radius: 8px; border: none;
+      background: #1d4ed8; color: #fff; cursor: pointer; }
+    .pcard { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px 12px; cursor: pointer; background: #fff; }
+    .pcard:hover { border-color: #93c5fd; }
+    .pcard .ttl { font-weight: bold; display: flex; gap: 8px; align-items: center; }
+    .pcard .meta { font-size: 12px; color: #78716c; margin-top: 4px; }
+    .pstatus { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #e0f2fe; color: #0369a1; font-weight: normal; }
+    .pstatus.承認待ち { background: #fef3c7; color: #b45309; }
+    .pstatus.一時停止 { background: #fee2e2; color: #b91c1c; }
+    .pstatus.完了 { background: #dcfce7; color: #15803d; }
+    .pstatus.中止 { background: #f5f5f4; color: #78716c; }
+    .steps { display: flex; gap: 3px; margin-top: 8px; }
+    .steps span { flex: 1; text-align: center; font-size: 10px; padding: 3px 0; border-radius: 4px;
+      background: #f5f5f4; color: #a8a29e; }
+    .steps span.done { background: #dbeafe; color: #1d4ed8; }
+    .steps span.now { background: #1d4ed8; color: #fff; font-weight: bold; }
+    #pjdlg { width: min(760px, 96vw); }
+    #pjinfo { font-size: 13px; display: grid; grid-template-columns: 90px 1fr; gap: 4px 10px; margin: 8px 0; }
+    #pjinfo dt { color: #78716c; }
+    #pjinfo dd { margin: 0; white-space: pre-wrap; }
+    #pjhist { max-height: 34vh; overflow-y: auto; border-top: 1px solid #e7e5e4; margin-top: 8px; padding-top: 8px; }
+    .hitem { display: flex; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+    .hitem svg { width: 34px; height: 34px; flex-shrink: 0; }
+    .hitem .boss { width: 34px; height: 34px; border-radius: 50%; background: #1d4ed8; color: #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0; }
+    .hitem .who { font-size: 11px; color: #78716c; }
+    .hitem .txt { white-space: pre-wrap; line-height: 1.6; }
+    #praddfile { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    #prfiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+    #prfiles span { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 2px 8px; }
+    #prfiles button { border: none; background: none; cursor: pointer; padding: 0 0 0 4px; }
     .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
     .tabs button {
       flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
@@ -484,14 +521,59 @@
       <h2>🏢 AIデジタル部</h2>
       <span class="hint2">部長：あなた</span>
     </div>
+    <div class="dtabs">
+      <button type="button" class="on" data-tab="members">部員</button>
+      <button type="button" data-tab="projects">案件</button>
+    </div>
+    <div id="dmembers">
     <div id="dready" hidden>
       <span style="flex:1">部員はまだ配属されていません。配属すると、部員一人ひとりとチャットで話せるようになります。</span>
       <button type="button" id="dsetup">部員を配属する</button>
     </div>
     <div id="dgrid"></div>
-    <p class="hint2">依頼フォーム・案件の管理・会議・自動デプロイは、これから順に追加します（D2〜D6）。</p>
+    </div>
+    <div id="dprojects" hidden></div>
+    <p class="hint2">部員が案件の作業を進める仕組み・会議・自動デプロイは、これから順に追加します（D3〜D6）。</p>
     <div class="dlg-buttons">
       <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="prdlg">
+    <form method="dialog" id="prform">
+      <h2 id="prtitle">新しい依頼</h2>
+      <label for="prname">案件名</label>
+      <input type="text" id="prname" maxlength="60" placeholder="例：社内の備品貸し出しアプリ" required>
+      <label for="prreq">作りたいもの</label>
+      <textarea id="prreq" maxlength="4000" style="height:110px" placeholder="例：誰が何を借りたかを記録して、返却日の前日にメールで知らせたい" required></textarea>
+      <label for="prusers">使う人</label>
+      <select id="prusers"></select>
+      <label for="prbudget">上限金額（AI の料金、円）</label>
+      <input type="text" id="prbudget" inputmode="numeric" value="500" required>
+      <p class="hint2">使った金額が8割を超えたらメールで知らせ、上限に達したら作業を止めて相談します。</p>
+      <label for="prdeadline">期限（なければ空のまま）</label>
+      <input type="date" id="prdeadline">
+      <label>参考ファイル（手書きの画面のメモ、Excel の表など）</label>
+      <div id="prfiles"></div>
+      <button type="button" id="praddfile">📎 ファイルを追加</button>
+      <input type="file" id="prpick" multiple hidden>
+      <div class="dlg-buttons">
+        <button type="button" id="prcancel" style="margin-left:auto">キャンセル</button>
+        <button type="submit" class="primary" id="prsubmit">依頼する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pjdlg">
+    <div class="hhead"><h2 id="pjtitle"></h2><span id="pjstatus" class="pstatus"></span></div>
+    <div class="steps" id="pjsteps"></div>
+    <dl id="pjinfo"></dl>
+    <div id="pjhist"></div>
+    <div class="dlg-buttons">
+      <button type="button" id="pjdelete">削除</button>
+      <button type="button" id="pjcancel">中止する</button>
+      <button type="button" id="pjedit" style="margin-left:auto">依頼を直す</button>
+      <button type="button" class="primary" id="pjclose">閉じる</button>
     </div>
   </dialog>
 
@@ -1244,7 +1326,225 @@
     document.getElementById("deptbtn").addEventListener("click", async () => {
       try {
         renderDept(await api("GET", "/api/dept"));
+        if (currentDeptTab === "projects") await loadProjects();
         ddlg.showModal();
+      } catch (err) { alert(err.message); }
+    });
+
+    // ---- AIデジタル部：案件（D2） ----
+    const prdlg = document.getElementById("prdlg");
+    const pjdlg = document.getElementById("pjdlg");
+    let currentDeptTab = "members";
+    let deptStages = [], usersChoices = [];
+    let prFiles = [];          // 依頼フォームに付けた参考ファイル [{id, name}]
+    let editingProject = null; // 直している案件（新しい依頼なら null）
+    let openProject = null;    // 詳しく見ている案件
+
+    function setDeptTab(tab) {
+      currentDeptTab = tab;
+      for (const b of document.querySelectorAll(".dtabs button")) b.classList.toggle("on", b.dataset.tab === tab);
+      document.getElementById("dmembers").hidden = tab !== "members";
+      document.getElementById("dprojects").hidden = tab !== "projects";
+    }
+    for (const b of document.querySelectorAll(".dtabs button")) {
+      b.addEventListener("click", async () => {
+        setDeptTab(b.dataset.tab);
+        if (b.dataset.tab === "projects") {
+          try { await loadProjects(); } catch (err) { alert(err.message); }
+        }
+      });
+    }
+    function stepsHtml(stageIndex, status) {
+      return deptStages.map((s, i) => {
+        const cls = status === "完了" || i < stageIndex ? "done" : i === stageIndex ? "now" : "";
+        return '<span class="' + cls + '">' + s + "</span>";
+      }).join("");
+    }
+    function memberById(id) { return deptMembers.find((m) => m.id === id); }
+    async function loadProjects() {
+      const data = await api("GET", "/api/dept/projects");
+      deptStages = data.stages;
+      usersChoices = data.users_choices;
+      if (!deptMembers.length) deptMembers = (await api("GET", "/api/dept")).members;
+      const box = document.getElementById("dprojects");
+      box.innerHTML = "";
+      const nb = document.createElement("button");
+      nb.type = "button"; nb.className = "newbtn"; nb.textContent = "＋ 新しい依頼";
+      nb.addEventListener("click", () => openRequestForm(null));
+      box.appendChild(nb);
+      if (!data.projects.length) {
+        const p = document.createElement("p");
+        p.className = "hint2";
+        p.textContent = "案件はまだありません。「＋ 新しい依頼」から、作ってほしいアプリを依頼してください。";
+        box.appendChild(p);
+      }
+      for (const pj of data.projects) {
+        const card = document.createElement("div");
+        card.className = "pcard";
+        const owner = memberById(pj.owner_id);
+        card.innerHTML = '<div class="ttl"><span class="t"></span><span class="pstatus"></span></div>'
+          + '<div class="steps">' + stepsHtml(pj.stage_index, pj.status) + '</div><div class="meta"></div>';
+        card.querySelector(".t").textContent = pj.title;
+        const st = card.querySelector(".pstatus");
+        st.textContent = pj.status; st.classList.add(pj.status);
+        card.querySelector(".meta").textContent = "担当：" + (owner ? owner.name : "-")
+          + "　使った金額：約" + yen(pj.cost_jpy) + "円 / 上限 " + pj.budget_jpy.toLocaleString("ja-JP") + "円"
+          + (pj.deadline ? "　期限：" + pj.deadline : "") + "　依頼日：" + pj.created_at.slice(0, 10);
+        card.addEventListener("click", () => showProject(pj.id));
+        box.appendChild(card);
+      }
+    }
+
+    // 依頼フォーム
+    function renderPrFiles() {
+      const box = document.getElementById("prfiles");
+      box.innerHTML = "";
+      for (const f of prFiles) {
+        const span = document.createElement("span");
+        span.textContent = "📄 " + f.name;
+        const x = document.createElement("button");
+        x.type = "button"; x.textContent = "×"; x.title = "外す";
+        x.addEventListener("click", () => { prFiles = prFiles.filter((y) => y.id !== f.id); renderPrFiles(); });
+        span.appendChild(x);
+        box.appendChild(span);
+      }
+    }
+    function openRequestForm(pj) {
+      editingProject = pj;
+      document.getElementById("prtitle").textContent = pj ? "依頼を直す" : "新しい依頼";
+      document.getElementById("prsubmit").textContent = pj ? "保存" : "依頼する";
+      document.getElementById("prname").value = pj ? pj.title : "";
+      document.getElementById("prreq").value = pj ? pj.request : "";
+      const sel = document.getElementById("prusers");
+      sel.innerHTML = "";
+      for (const u of usersChoices) {
+        const o = document.createElement("option");
+        o.value = o.textContent = u;
+        sel.appendChild(o);
+      }
+      if (pj && !usersChoices.includes(pj.users)) {
+        const o = document.createElement("option");
+        o.value = o.textContent = pj.users;
+        sel.appendChild(o);
+      }
+      sel.value = pj ? pj.users : usersChoices[0];
+      document.getElementById("prbudget").value = pj ? pj.budget_jpy : 500;
+      document.getElementById("prdeadline").value = pj ? pj.deadline : "";
+      prFiles = pj ? (pj.files || []).map((f) => ({ id: f.id, name: f.name })) : [];
+      renderPrFiles();
+      prdlg.showModal();
+    }
+    document.getElementById("praddfile").addEventListener("click", () => document.getElementById("prpick").click());
+    document.getElementById("prpick").addEventListener("change", async (e) => {
+      const btn = document.getElementById("praddfile");
+      const picked = Array.from(e.target.files);
+      e.target.value = "";
+      for (const f of picked) {
+        if (prFiles.length >= 10) { alert("参考ファイルは10件までです。"); break; }
+        btn.disabled = true; btn.textContent = "「" + f.name + "」を送っています…";
+        try {
+          const form = new FormData();
+          form.append("file", f);
+          const res = await fetch("/api/files", { method: "POST", body: form });
+          const data = await res.json().catch(() => ({ error: "送れませんでした（" + res.status + "）" }));
+          if (!res.ok) throw new Error(data.error || "送れませんでした。");
+          prFiles.push({ id: data.file.id, name: data.file.name });
+          renderPrFiles();
+        } catch (err) { alert(f.name + "：" + err.message); }
+      }
+      btn.disabled = false; btn.textContent = "📎 ファイルを追加";
+    });
+    document.getElementById("prcancel").addEventListener("click", () => prdlg.close());
+    document.getElementById("prform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        title: document.getElementById("prname").value,
+        request: document.getElementById("prreq").value,
+        users: document.getElementById("prusers").value,
+        budget_jpy: document.getElementById("prbudget").value,
+        deadline: document.getElementById("prdeadline").value,
+        file_ids: prFiles.map((f) => f.id),
+      };
+      const btn = document.getElementById("prsubmit");
+      btn.disabled = true; btn.textContent = editingProject ? "保存しています…" : "真田さんが受け付けています…";
+      try {
+        let r;
+        if (editingProject) r = await api("PUT", "/api/dept/projects/" + editingProject.id, body);
+        else r = await api("POST", "/api/dept/projects", body);
+        prdlg.close();
+        await loadProjects();
+        loadUsage();
+        renderProject(r.project);
+        if (!pjdlg.open) pjdlg.showModal();
+      } catch (err) { alert(err.message); }
+      btn.disabled = false; btn.textContent = editingProject ? "保存" : "依頼する";
+    });
+
+    // 案件の詳しい画面
+    function renderProject(pj) {
+      openProject = pj;
+      document.getElementById("pjtitle").textContent = pj.title;
+      const st = document.getElementById("pjstatus");
+      st.className = "pstatus " + pj.status; st.textContent = pj.status;
+      document.getElementById("pjsteps").innerHTML = stepsHtml(pj.stage_index, pj.status);
+      const info = document.getElementById("pjinfo");
+      info.innerHTML = "";
+      const owner = memberById(pj.owner_id);
+      const rows = [
+        ["作りたいもの", pj.request],
+        ["使う人", pj.users],
+        ["今の担当", (owner ? owner.name + "（" + owner.role + "）" : "-")],
+        ["使った金額", "約" + yen(pj.cost_jpy) + "円 / 上限 " + pj.budget_jpy.toLocaleString("ja-JP") + "円"],
+        ["期限", pj.deadline || "なし"],
+        ["参考ファイル", (pj.files || []).map((f) => f.name).join("、") || "なし"],
+        ["部長の承認", Object.entries(pj.approvals).map(([k, v]) => k + "：" + (v ? "済（" + v.slice(0, 10) + "）" : "まだ")).join("　")],
+      ];
+      for (const [k, v] of rows) {
+        const dt = document.createElement("dt"); dt.textContent = k;
+        const dd = document.createElement("dd"); dd.textContent = v;
+        info.append(dt, dd);
+      }
+      const hist = document.getElementById("pjhist");
+      hist.innerHTML = "";
+      for (const h of pj.history || []) {
+        const row = document.createElement("div");
+        row.className = "hitem";
+        const m = memberById(h.member_id);
+        if (m) row.innerHTML = avatarSvg(m.look);
+        else row.innerHTML = '<div class="boss">部長</div>';
+        const body = document.createElement("div");
+        body.innerHTML = '<div class="who"></div><div class="txt"></div>';
+        body.querySelector(".who").textContent = h.name + "　" + h.at.slice(5, 16).replace("T", " ");
+        body.querySelector(".txt").textContent = h.text;
+        row.appendChild(body);
+        hist.appendChild(row);
+      }
+      hist.scrollTop = hist.scrollHeight;
+      const closed = pj.status === "完了" || pj.status === "中止";
+      document.getElementById("pjcancel").hidden = closed;
+      document.getElementById("pjedit").hidden = closed;
+    }
+    async function showProject(id) {
+      try {
+        renderProject((await api("GET", "/api/dept/projects/" + id)).project);
+        pjdlg.showModal();
+      } catch (err) { alert(err.message); }
+    }
+    document.getElementById("pjclose").addEventListener("click", () => pjdlg.close());
+    document.getElementById("pjedit").addEventListener("click", () => { pjdlg.close(); openRequestForm(openProject); });
+    document.getElementById("pjcancel").addEventListener("click", async () => {
+      if (!confirm("「" + openProject.title + "」を中止しますか？（記録は残ります）")) return;
+      try {
+        renderProject((await api("POST", "/api/dept/projects/" + openProject.id + "/cancel")).project);
+        await loadProjects();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("pjdelete").addEventListener("click", async () => {
+      if (!confirm("「" + openProject.title + "」を削除しますか？（記録も消え、元に戻せません）")) return;
+      try {
+        await api("DELETE", "/api/dept/projects/" + openProject.id);
+        pjdlg.close();
+        await loadProjects();
       } catch (err) { alert(err.message); }
     });
     document.getElementById("dclose").addEventListener("click", () => ddlg.close());

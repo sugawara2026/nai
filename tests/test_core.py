@@ -161,3 +161,36 @@ def test_text_only_models_get_files_as_text(monkeypatch):
     blocks = msgs[-1]["content"]
     assert all("document" not in b and "image" not in b for b in blocks)
     assert "中身のテキスト" in blocks[0]["text"]
+
+
+# ---- AIデジタル部：依頼と案件 ----
+
+def test_project_form_checks():
+    import dept_projects as dp
+    ok = dp._check({"title": "備品アプリ", "request": "貸し出しを記録", "users": "自分だけ",
+                    "budget_jpy": "1,000円", "deadline": "2026-12-31", "file_ids": []})
+    assert ok["budget_jpy"] == 1000 and ok["deadline"] == "2026-12-31"
+    for bad in ({"title": ""}, {"budget_jpy": "5"}, {"budget_jpy": "abc"}, {"deadline": "来週"}):
+        values = {"title": "a", "request": "b", "users": "c", "budget_jpy": 500, **bad}
+        with pytest.raises(ValueError):
+            dp._check(values)
+
+
+def test_project_budget_alert_and_stop():
+    import dept_projects as dp
+    item = {"budget_jpy": 100, "cost_micro_usd": 0, "status": "進行中", "history": []}
+    one_yen = 1_000_000 // config.USD_JPY + 1  # 約1円分（micro USD）
+    assert dp.add_cost(item, one_yen * 50) == ""
+    assert "8割" in dp.add_cost(item, one_yen * 35)
+    assert item["status"] == "進行中"
+    assert "止めました" in dp.add_cost(item, one_yen * 20)
+    assert item["status"] == "一時停止"
+
+
+def test_project_stages_have_owners():
+    import dept
+    import dept_projects as dp
+    ids = {m["id"] for m in dept.DEFAULT_MEMBERS}
+    for stage in dp.STAGES:
+        assert dp.STAGE_OWNERS[stage] in ids
+    assert set(dp.APPROVAL_STAGES) <= set(dp.STAGES)
