@@ -1677,13 +1677,15 @@
           p("テストが通らなかったので、デプロイを止めています。");
           if (d.log) { const pre = document.createElement("pre"); pre.style.cssText = "max-height:120px;overflow:auto;font-size:11px;white-space:pre-wrap"; pre.textContent = d.log.slice(-1500); box.appendChild(pre); }
           row.append(btn("🔧 直してもらう", "primary", () => pjAction("fixtests", {})),
+                     btn("🔁 もう一度デプロイ", "", () => confirmDeploy(false)),
                      btn("テストを飛ばしてデプロイ", "", () => confirmDeploy(true)), zipBtn);
         } else if (d.state === "failed") {
           box.className = "pause";
           p("デプロイ（または片付け）に失敗しました。ログの最後を確かめてください。");
           if (d.log) { const pre = document.createElement("pre"); pre.style.cssText = "max-height:120px;overflow:auto;font-size:11px;white-space:pre-wrap"; pre.textContent = d.log.slice(-1500); box.appendChild(pre); }
           if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
-          row.append(btn("🔁 もう一度デプロイ", "primary", () => confirmDeploy(false)),
+          row.append(btn("🔧 直してもらう", "primary", () => pjAction("fixtests", {})),
+                     btn("🔁 もう一度デプロイ", "", () => confirmDeploy(false)),
                      btn("🗑 片付ける", "", () => pjAction("teardown", {})), zipBtn);
         } else {
           p(d.state === "deleted" ? "アプリは片付け済みです。もう一度公開することもできます。"

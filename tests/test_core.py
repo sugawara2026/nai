@@ -270,3 +270,20 @@ def test_build_script_masks_token():
     spec.loader.exec_module(mod)
     mod.SECRETS.append("ghp_abc")
     assert mod.mask("push https://x:ghp_abc@github.com") == "push https://x:***@github.com"
+
+
+def test_build_script_writes_missing_requirements(tmp_path, monkeypatch):
+    import importlib.util
+
+    import dept_deploy as dd
+    spec = importlib.util.spec_from_file_location("nai_build2", dd.SCRIPT_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    (backend / "app.py").write_text("import json\nimport boto3\nimport bcrypt\nimport jwt\nfrom helpers import x\n")
+    (backend / "helpers.py").write_text("x = 1\n")
+    monkeypatch.setattr(mod, "APP", str(tmp_path))
+    assert mod.ensure_requirements() == ["PyJWT", "bcrypt"]
+    assert (backend / "requirements.txt").read_text().split() == ["PyJWT", "bcrypt"]
+    assert mod.ensure_requirements() == []  # もうあるときは何もしない

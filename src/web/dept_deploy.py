@@ -139,6 +139,10 @@ def handle_build(event):
                           "テスト、通りませんでした！デプロイは止めてあります。"
                           "「🔧 直してもらう」で白石さんに直してもらうか、「テストを飛ばしてデプロイ」を選んでください。")
     elif result.get("deploy") == "ok":
+        if result.get("requirements_added"):
+            dp.append_history(project_id, mamoru, "大地 守",
+                              "backend/requirements.txt がなかったので、使っている部品（"
+                              + "、".join(result["requirements_added"]) + "）を一覧にして入れておきました。")
         outputs = result.get("outputs", {})
         url = outputs.get("AppUrl") or next((v for v in outputs.values() if str(v).startswith("https://")), "")
         deploy.update({"state": "ok", "app_url": url, "outputs": outputs})
@@ -166,20 +170,29 @@ def handle_build(event):
 
 
 def fix_from_tests(project_id):
-    """テストが通らなかったとき、白石さんに直してもらう（直したら、もう一度レビューして完成に戻る）"""
+    """テストかデプロイが失敗したとき、白石さんにログを読んで直してもらう（直したら、もう一度レビューして完成に戻る）"""
     from dept_work import kick, start_implementation
     item = dp.get(project_id)
     deploy = dict((item or {}).get("deploy") or {})
-    if not item or deploy.get("state") != "tests_failed":
-        raise ValueError("テストが通らなかった案件だけ、この操作ができます。")
+    if not item or deploy.get("state") not in ("tests_failed", "failed"):
+        raise ValueError("テストかデプロイが失敗した案件だけ、この操作ができます。")
     rw = dict(item.get("rework") or {})
-    paths = [p for p in sorted(item.get("artifacts") or {})
-             if not p.startswith(("drafts/", "docs/")) and p != "README.md"]
-    feedback = "CodeBuild でテストを動かしたら、次のように失敗しました。テストかコードの誤りを直してください。\n" + deploy.get("log", "")
+    if deploy["state"] == "failed":
+        # デプロイの失敗は、ほとんどが設計図（template.yaml）の誤り
+        paths = [p for p in ("template.yaml",) if p in (item.get("artifacts") or {})]
+        feedback = ("AWS へのデプロイ（sam deploy）が、次のように失敗しました。template.yaml の誤りを直してください。"
+                    "プロパティの名前・値の形・必須の項目を、AWS の CloudFormation / SAM の仕様どおりにすること。\n"
+                    + deploy.get("log", ""))
+    else:
+        paths = [p for p in sorted(item.get("artifacts") or {})
+                 if not p.startswith(("drafts/", "docs/")) and p != "README.md"]
+        feedback = "CodeBuild でテストを動かしたら、次のように失敗しました。テストかコードの誤りを直してください。\n" + deploy.get("log", "")
+    was = deploy["state"]
     rw["実装"] = int(rw.get("実装", 0)) + 1
     deploy["state"] = ""
     dp.update_fields(project_id, {"status": "進行中", "rework": rw, "deploy": deploy, "finish_step": "report"})
-    dp.append_history(project_id, "", "部長", "テストが通るように直してください。")
+    dp.append_history(project_id, "", "部長", "テストが通るように直してください。" if was == "tests_failed"
+                      else "デプロイが通るように、template.yaml を直してください。")
     start_implementation(project_id, paths, "fix", feedback[-4000:])
     kick(project_id)
 

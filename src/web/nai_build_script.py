@@ -12,6 +12,7 @@ zip の中身:  _nai_build.py（このファイル）と app/（部が作った�
   SKIP_TESTS      1 ならテストを飛ばす
 結果は必ず result.json に書いて S3 に置く（NAI の作業係がそれを読んで、案件に記録する）
 """
+import ast
 import json
 import os
 import subprocess
@@ -52,6 +53,43 @@ def target_env():
                 "AWS_SESSION_TOKEN": creds["SessionToken"], "AWS_DEFAULT_REGION": REGION})
     env.pop("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", None)  # CodeBuild 自身の権限を使わないように
     return env, creds
+
+
+# import の名前と、pip で入れるときの名前が違うもの
+PIP_NAMES = {"jwt": "PyJWT", "yaml": "PyYAML", "PIL": "Pillow", "dateutil": "python-dateutil",
+             "dotenv": "python-dotenv", "bs4": "beautifulsoup4", "Crypto": "pycryptodome"}
+LAMBDA_HAS = {"boto3", "botocore", "s3transfer", "jmespath", "urllib3", "dateutil", "six"}  # Lambda に最初から入っている
+
+
+def ensure_requirements():
+    """backend/requirements.txt がなければ、コードの import から作る（部員が書き忘れたとき用）"""
+    backend = os.path.join(APP, "backend")
+    req = os.path.join(backend, "requirements.txt")
+    if os.path.exists(req) or not os.path.isdir(backend):
+        return []
+    local = {f[:-3] for f in os.listdir(backend) if f.endswith(".py")} | {
+        d for d in os.listdir(backend) if os.path.isdir(os.path.join(backend, d))}
+    found = set()
+    for root, _, names in os.walk(backend):
+        for name in names:
+            if not name.endswith(".py"):
+                continue
+            try:
+                tree = ast.parse(open(os.path.join(root, name), encoding="utf-8").read())
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    found.update(a.name.split(".")[0] for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                    found.add(node.module.split(".")[0])
+    needed = sorted(PIP_NAMES.get(m, m) for m in found
+                    if m not in sys.stdlib_module_names and m not in local and m not in LAMBDA_HAS and m != "backend")
+    if needed:
+        with open(req, "w", encoding="utf-8") as f:
+            f.write("\n".join(needed) + "\n")
+        print("backend/requirements.txt を作りました:", needed)
+    return needed
 
 
 def run_tests():
@@ -119,14 +157,56 @@ def deploy():
         return
     ok, out = sh(f"sam deploy --stack-name {stack} --resolve-s3 --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM "
                  f"--no-confirm-changeset --no-fail-on-empty-changeset --region {REGION}", env=env)
-    if not ok:
-        result["deploy"], result["log"] = "failed", out
-        return
     cfn = boto3.client("cloudformation", region_name=REGION, aws_access_key_id=env["AWS_ACCESS_KEY_ID"],
                        aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"], aws_session_token=env["AWS_SESSION_TOKEN"])
+    if not ok:
+        result["deploy"], result["log"] = "failed", out + failure_details(cfn, stack)
+        cleanup_failed_stack(cfn, stack)
+        return
     outs = cfn.describe_stacks(StackName=stack)["Stacks"][0].get("Outputs", [])
     result["outputs"] = {o["OutputKey"]: o["OutputValue"] for o in outs}
     result["deploy"] = "ok"
+
+
+def failure_details(cfn, stack):
+    """失敗の詳しい理由（事前点検の結果と、失敗したリソース）を取り出す"""
+    lines = []
+    try:  # 事前点検（Early Validation）の結果は、スタックではなく変更セットに記録される
+        sets = sorted(cfn.list_change_sets(StackName=stack).get("Summaries", []),
+                      key=lambda x: str(x.get("CreationTime", "")), reverse=True)
+        events = []
+        if sets:
+            res = cfn.describe_events(ChangeSetName=sets[0]["ChangeSetId"])
+            events = res.get("OperationEvents", []) or res.get("Events", [])
+            if sets[0].get("StatusReason"):
+                lines.append("変更セット：" + sets[0]["StatusReason"])
+        for e in events:
+            text = json.dumps(e, ensure_ascii=False, default=str)
+            if "FAIL" in text.upper():
+                keep = {k: v for k, v in e.items() if any(w in k for w in (
+                    "Logical", "Validation", "Reason", "Status", "Type", "Path"))}
+                lines.append(json.dumps(keep, ensure_ascii=False, default=str))
+    except Exception as ex:
+        lines.append(f"(describe_events: {type(ex).__name__})")
+    try:  # 作っている途中で失敗したリソース
+        for e in cfn.describe_stack_events(StackName=stack)["StackEvents"][:30]:
+            if "FAILED" in e.get("ResourceStatus", ""):
+                lines.append(f"{e.get('LogicalResourceId')} {e.get('ResourceType')} {e.get('ResourceStatus')}: "
+                             f"{e.get('ResourceStatusReason', '')}")
+    except Exception:
+        pass
+    return ("\n\n=== 失敗の詳しい理由 ===\n" + "\n".join(lines[:20])) if lines else ""
+
+
+def cleanup_failed_stack(cfn, stack):
+    """一度も作れなかったスタック（REVIEW_IN_PROGRESS / ROLLBACK_COMPLETE）は消しておく（次のデプロイの邪魔になるため）"""
+    try:
+        status = cfn.describe_stacks(StackName=stack)["Stacks"][0]["StackStatus"]
+        if status in ("REVIEW_IN_PROGRESS", "ROLLBACK_COMPLETE"):
+            cfn.delete_stack(StackName=stack)
+            cfn.get_waiter("stack_delete_complete").wait(StackName=stack, WaiterConfig={"Delay": 5, "MaxAttempts": 60})
+    except Exception:
+        pass
 
 
 def delete():
@@ -141,6 +221,9 @@ def delete():
 
 def main():
     try:
+        added = [] if result["mode"] == "delete" else ensure_requirements()
+        if added:
+            result["requirements_added"] = added
         if result["mode"] == "delete":
             delete()
         elif run_tests():

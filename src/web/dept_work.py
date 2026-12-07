@@ -42,6 +42,8 @@ SMALL_APP_RULES = """# この部で作るアプリの決まり（小さなアプ
 - データ：DynamoDB（オンデマンド）。表の名前は環境変数で Lambda に渡す
 - インフラ：AWS SAM（template.yaml。CodeUri は backend/、Runtime は python3.12）。権限は必要最小限。
   Outputs に AppUrl（関数 URL）を必ず出す。表やバケットに固定の名前を付けない（同じアカウントに何個も作れるように）
+  関数 URL の Cors は、画面と API が同じ URL なので基本は付けない。付けるなら AllowMethods に OPTIONS は入れない
+  （使えるのは GET, PUT, HEAD, POST, PATCH, DELETE, * だけ）
 - boto3 以外のライブラリを使うときは backend/requirements.txt に書く
 - 外部の有料サービスや、API キーが必要なサービスは使わない
 - ログインが必要そうなら、作らずに「確認事項」として部長に聞く
@@ -331,7 +333,8 @@ def do_design(item):
         f"最後に、作るファイルの一覧を ```json のコードブロックで、次の形で書いてください（{MAX_FILES}個まで）。\n"
         '{"files": [{"path": "backend/app.py", "owner": "back", "purpose": "API の本体"}, ...]}\n'
         "owner は front（画面）/ back（裏側の Python）/ infra（template.yaml）のどれか。"
-        "template.yaml と backend/app.py と backend/static/index.html は必ず入れる。テストと README は入れない。\n\n"
+        "template.yaml と backend/app.py と backend/static/index.html は必ず入れる。"
+        "boto3 以外のライブラリを使うなら backend/requirements.txt（owner は back）も入れる。テストと README は入れない。\n\n"
         f"# 要件定義書\n{req}\n\n# 部長からのコメント・指示\n{boss_notes(item)}"
         + (f"\n\n# 部長からのやり直しの指示（必ず反映する）\n{redo}" if redo else "")
         + REPORT_RULE
