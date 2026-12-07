@@ -221,3 +221,28 @@ def test_work_plan_is_safe():
     assert [f["path"] for f in plan] == ["backend/app.py", "etc/passwd", "frontend/index.html", "template.yaml"]
     assert {f["path"]: f["owner"] for f in plan}["template.yaml"] == "infra"
     assert len(dw.clean_plan([{"path": f"f{i}.py"} for i in range(30)])) == dw.MAX_FILES
+
+
+# ---- AIデジタル部：会議・雑談 ----
+
+def test_meeting_members_and_topics():
+    import dept
+    import dept_talk as dt
+    ids = {m["id"] for m in dept.DEFAULT_MEMBERS}
+    assert set(dt.KICKOFF_MEMBERS) <= ids and set(dt.RETRO_MEMBERS) <= ids
+    assert dt.KICKOFF_MEMBERS[0] == "m01" and dt.RETRO_MEMBERS[0] == "m01"  # 司会はリーダー
+    assert len(dt.CHAT_TOPICS) >= 10
+
+
+def test_lessons_are_capped(monkeypatch):
+    import dept_talk as dt
+    saved = {}
+
+    class FakeTable:
+        def put_item(self, Item):
+            saved["item"] = Item
+
+    monkeypatch.setattr(dt, "_settings", lambda: FakeTable())
+    out = dt.save_lessons([{"text": f"学び{i}"} for i in range(50)] + [{"text": "   "}])
+    assert len(out) == dt.MAX_LESSONS and out[-1]["text"] == "学び49"
+    assert saved["item"]["key"] == dt.MEMORY_KEY

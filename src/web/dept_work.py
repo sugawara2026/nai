@@ -6,6 +6,8 @@
 - 実装は1ファイルずつ：日向・鉄（Qwen）が下書き → 白石（Claude）が仕上げ。インフラ（template.yaml）は大地が書く
 - レビューで問題があれば実装に差し戻す（2回まで）。超えたら止めて部長に相談する
 - 成果物は S3 の dept/<案件ID>/<ファイル名> に置く
+- D4：実装の前にキックオフ会議、完成の前に振り返り会議を開く（dept_talk.py）。
+  部員への指示には「部の覚えておくこと」と、キックオフ会議の議事録（部長が直していれば直したもの）を入れる
 """
 import io
 import json
@@ -22,6 +24,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 import config
 import dept
 import dept_projects as dp
+import dept_talk
 import files
 import store
 
@@ -152,6 +155,9 @@ def ask(item, member, prompt, max_tokens=4000, images=None):
         f"仕事：{dept.ROLE_DUTIES.get(member['role'], '')}\n"
         "成果物の中身は正確さを最優先にし、性格は「部長への報告」のひと言にだけ出してください。\n\n" + SMALL_APP_RULES
     )
+    lessons = dept_talk.lessons_text()
+    if lessons:
+        system += "\n" + lessons
     content = []
     if images and model.get("images", True):
         content.extend(images)
@@ -368,8 +374,29 @@ def start_implementation(project_id, queue, mode, feedback=""):
                                   "review_feedback": feedback, "working_member": ""})
 
 
+def _meeting(item, kind, material):
+    """会議を開き、料金を案件に足す。止まったら True"""
+    fuzuki = _member("m10")
+    _working(item, fuzuki, ("キックオフ会議" if kind == "kickoff" else "振り返り会議") + "をしています")
+    cost, n_lessons = dept_talk.meeting_for_project(item, kind, material)
+    msg = dp.add_cost_atomic(item["project_id"], cost)
+    note = "（「会議・雑談」タブで読めます）"
+    if kind == "kickoff":
+        dp.append_history(item["project_id"], fuzuki["id"], fuzuki["name"], "キックオフ会議の議事録、置いておきますね。" + note)
+    else:
+        dp.append_history(item["project_id"], fuzuki["id"], fuzuki["name"],
+                          f"振り返り会議の議事録、置いておきますね。学びを{n_lessons}つ「部の覚えておくこと」に足しました。" + note)
+    if msg:
+        _notify(item["project_id"], "budget", msg)
+    return bool(msg) and "止めました" in msg
+
+
 def do_implementation_unit(item):
-    """実装を1ファイル分だけ進める"""
+    """実装を1ファイル分だけ進める（最初にキックオフ会議）"""
+    if item.get("impl_mode") == "draft" and not item.get("kickoff_done"):
+        _meeting(item, "kickoff", read_artifact(item["project_id"], "docs/design.md"))
+        dp.update_fields(item["project_id"], {"kickoff_done": True})
+        return
     queue = list(item.get("impl_queue") or [])
     if not queue:
         rin = _member("m06")
@@ -385,8 +412,10 @@ def do_implementation_unit(item):
     req = read_artifact(item["project_id"], "docs/requirements.md")
     design = read_artifact(item["project_id"], "docs/design.md")
     done = code_bundle(item, limit=30_000)
+    kickoff = dept_talk.project_minutes(item["project_id"], "kickoff")
     base = (f"# 要件定義書\n{req}\n\n# 設計書\n{design}\n\n# 部長からのコメント・指示\n{boss_notes(item)}\n\n"
-            f"# ここまでにできているファイル\n{done or '（まだなし）'}\n\n")
+            + (f"# キックオフ会議の議事録\n{kickoff}\n\n" if kickoff else "")
+            + f"# ここまでにできているファイル\n{done or '（まだなし）'}\n\n")
     stopped = False
     if item.get("impl_mode") == "fix":
         # レビューの差し戻し：白石が直接直す
@@ -501,32 +530,43 @@ def do_review(item):
 
 
 def do_finish(item):
-    fuzuki = _member("m10")
-    _working(item, fuzuki, "README を書いています")
-    paths = "\n".join(f"- {p}" for p in sorted(item.get("artifacts") or {}) if not p.startswith("drafts/"))
-    prompt = (
-        "完成したアプリの README.md を書いてください。見出し：概要 / できること / 構成 / ファイルの説明 / "
-        "デプロイの手順（sam build と sam deploy --guided、Windows の PowerShell 向け）/ テストの動かし方 / 注意。\n"
-        "専門用語には短い説明を付け、初めての人にもわかるように書いてください。\n\n"
-        f"# 要件定義書\n{read_artifact(item['project_id'], 'docs/requirements.md')}\n\n"
-        f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# ファイル\n{paths}"
-        + REPORT_RULE
-    )
-    text, stopped = ask(item, fuzuki, prompt, max_tokens=4000)
-    body, report = split_report(text)
-    save_artifact(item, "README.md", body + "\n", "完成", fuzuki["id"])
-    dp.append_history(item["project_id"], fuzuki["id"], fuzuki["name"], report or "README を置いておきますね。")
-    if stopped:
+    """完成：README → 振り返り会議 → 完成の報告、の順に1つずつ進める"""
+    step_name = item.get("finish_step") or "readme"
+    if step_name == "readme":
+        fuzuki = _member("m10")
+        _working(item, fuzuki, "README を書いています")
+        paths = "\n".join(f"- {p}" for p in sorted(item.get("artifacts") or {}) if not p.startswith("drafts/"))
+        prompt = (
+            "完成したアプリの README.md を書いてください。見出し：概要 / できること / 構成 / ファイルの説明 / "
+            "デプロイの手順（sam build と sam deploy --guided、Windows の PowerShell 向け）/ テストの動かし方 / 注意。\n"
+            "専門用語には短い説明を付け、初めての人にもわかるように書いてください。\n\n"
+            f"# 要件定義書\n{read_artifact(item['project_id'], 'docs/requirements.md')}\n\n"
+            f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# ファイル\n{paths}"
+            + REPORT_RULE
+        )
+        text, stopped = ask(item, fuzuki, prompt, max_tokens=4000)
+        body, report = split_report(text)
+        save_artifact(item, "README.md", body + "\n", "完成", fuzuki["id"])
+        dp.append_history(item["project_id"], fuzuki["id"], fuzuki["name"], report or "README を置いておきますね。")
+        dp.update_fields(item["project_id"], {"finish_step": "retro"})
+        return
+    if step_name == "retro":
+        fresh = dp.get(item["project_id"])
+        log = "\n".join(f"{h['name']}：{h['text'][:200]}" for h in fresh.get("history", [])[-40:])
+        _meeting(fresh, "retro", f"# 作業の記録\n{log}\n\n# 差し戻しの回数\n{dict(fresh.get('rework') or {})}")
+        dp.update_fields(item["project_id"], {"finish_step": "report"})
         return
     leader = _member("m01")
     _working(item, leader, "完成の報告をまとめています")
     fresh = dp.get(item["project_id"])
     log = "\n".join(f"{h['name']}：{h['text'][:200]}" for h in fresh.get("history", [])[-30:])
+    retro = dept_talk.project_minutes(item["project_id"], "retro")
     text, _ = ask(fresh, leader, (
         "案件が完成しました。部長への完成報告を書いてください（5〜8文、丁寧語、見出しなし）。"
-        "できたもの、工夫した点、差し戻しがあればその内容、次に部長にしてほしいこと"
+        "できたもの、工夫した点、差し戻しがあればその内容、振り返りで出た学び、次に部長にしてほしいこと"
         "（zip をダウンロードして中身を確かめる。AWS へのデプロイは D5 で部が行えるようになる）を含めてください。\n\n"
-        f"# 案件\n{request_text(fresh)}\n\n# 作業の記録\n{log}"), max_tokens=1200)
+        f"# 案件\n{request_text(fresh)}\n\n# 作業の記録\n{log}\n\n# 振り返り会議の議事録\n{retro or '（なし）'}"),
+        max_tokens=1200)
     text = split_report(text)[0]
     dp.append_history(item["project_id"], leader["id"], leader["name"], text)
     dp.update_fields(item["project_id"], {"status": "完了", "working_member": ""})

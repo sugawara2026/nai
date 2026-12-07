@@ -245,6 +245,22 @@
     #avdlg { width: min(900px, 96vw); }
     #avtext { max-height: 70vh; overflow: auto; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px;
       padding: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+    #dtalks { max-height: 68vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .lessons { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px 12px; font-size: 13px; background: #fffbeb; }
+    .lessons ul { margin: 6px 0; padding-left: 18px; }
+    .lessons li button { border: none; background: none; cursor: pointer; color: #a8a29e; }
+    .lessons .add { display: flex; gap: 6px; }
+    .lessons .add input { flex: 1; padding: 5px 8px; border: 1px solid #d6d3d1; border-radius: 8px; }
+    .lessons .add button, .chatbar button { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .chatbar { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+    .tcard { border: 1px solid #e7e5e4; border-radius: 12px; padding: 8px 12px; cursor: pointer; background: #fff; font-size: 13px; }
+    .tcard:hover { border-color: #93c5fd; }
+    .tcard .meta { font-size: 11px; color: #a8a29e; }
+    #tkdlg { width: min(760px, 96vw); }
+    #tklines { max-height: 40vh; overflow-y: auto; }
+    #tkmin { white-space: pre-wrap; font-size: 13px; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px;
+      padding: 10px; max-height: 30vh; overflow-y: auto; }
+    #tkminedit { width: 100%; height: 30vh; box-sizing: border-box; font-size: 13px; }
     #praddfile { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
     #prfiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
     #prfiles span { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 2px 8px; }
@@ -544,6 +560,7 @@
     <div class="dtabs">
       <button type="button" class="on" data-tab="members">部員</button>
       <button type="button" data-tab="projects">案件</button>
+      <button type="button" data-tab="talks">会議・雑談</button>
     </div>
     <div id="dmembers">
     <div id="dready" hidden>
@@ -553,7 +570,8 @@
     <div id="dgrid"></div>
     </div>
     <div id="dprojects" hidden></div>
-    <p class="hint2">会議・自動デプロイ・Qwen と Claude の対決は、これから順に追加します（D4〜D6）。</p>
+    <div id="dtalks" hidden></div>
+    <p class="hint2">AWS への自動デプロイと、Qwen と Claude の対決は、これから順に追加します（D5〜D6）。</p>
     <div class="dlg-buttons">
       <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
     </div>
@@ -600,6 +618,22 @@
       <button type="button" id="pjcancel">中止する</button>
       <button type="button" id="pjedit" style="margin-left:auto">依頼を直す</button>
       <button type="button" class="primary" id="pjclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="tkdlg">
+    <div class="hhead"><h2 id="tktitle"></h2><span class="hint2" id="tkmeta"></span></div>
+    <div id="tklines"></div>
+    <div id="tkminbox">
+      <h3 style="margin:10px 0 6px;font-size:15px">議事録 <span class="hint2" id="tkedited"></span></h3>
+      <div id="tkmin"></div>
+      <textarea id="tkminedit" hidden></textarea>
+    </div>
+    <div class="dlg-buttons">
+      <button type="button" id="tkdelete">削除</button>
+      <button type="button" id="tkedit" style="margin-left:auto">議事録を直す</button>
+      <button type="button" id="tksave" class="primary" hidden>保存</button>
+      <button type="button" class="primary" id="tkclose">閉じる</button>
     </div>
   </dialog>
 
@@ -1361,6 +1395,7 @@
       try {
         renderDept(await api("GET", "/api/dept"));
         if (currentDeptTab === "projects") await loadProjects();
+        if (currentDeptTab === "talks") await loadTalks();
         ddlg.showModal();
       } catch (err) { alert(err.message); }
     });
@@ -1379,12 +1414,16 @@
       for (const b of document.querySelectorAll(".dtabs button")) b.classList.toggle("on", b.dataset.tab === tab);
       document.getElementById("dmembers").hidden = tab !== "members";
       document.getElementById("dprojects").hidden = tab !== "projects";
+      document.getElementById("dtalks").hidden = tab !== "talks";
     }
     for (const b of document.querySelectorAll(".dtabs button")) {
       b.addEventListener("click", async () => {
         setDeptTab(b.dataset.tab);
         if (b.dataset.tab === "projects") {
           try { await loadProjects(); } catch (err) { alert(err.message); }
+        }
+        if (b.dataset.tab === "talks") {
+          try { await loadTalks(); } catch (err) { alert(err.message); }
         }
       });
     }
@@ -1650,6 +1689,130 @@
       } catch (err) { alert(err.message); }
     }
     document.getElementById("avclose").addEventListener("click", () => document.getElementById("avdlg").close());
+
+    // ---- AIデジタル部：会議・雑談・部の覚えておくこと（D4） ----
+    const tkdlg = document.getElementById("tkdlg");
+    let openTalk = null;
+    const TALK_KIND = { kickoff: "🗣 キックオフ会議", retro: "🔁 振り返り会議", chat: "☕ 雑談" };
+    async function loadTalks() {
+      const data = await api("GET", "/api/dept/talks");
+      if (!deptMembers.length) deptMembers = (await api("GET", "/api/dept")).members;
+      const box = document.getElementById("dtalks");
+      box.innerHTML = "";
+      // 部の覚えておくこと
+      const les = document.createElement("div");
+      les.className = "lessons";
+      les.innerHTML = "<b>📌 部の覚えておくこと</b><span class='hint2'>（振り返り会議で増えます。部員は毎回これを読んで作業します）</span><ul></ul>"
+        + '<div class="add"><input type="text" maxlength="200" placeholder="部長から部に覚えておいてほしいこと"><button type="button">足す</button></div>';
+      const ul = les.querySelector("ul");
+      if (!data.lessons.length) {
+        const li = document.createElement("li"); li.className = "hint2"; li.textContent = "まだありません";
+        ul.appendChild(li);
+      }
+      for (const x of data.lessons) {
+        const li = document.createElement("li");
+        li.textContent = x.text + (x.from ? "（" + x.from + "）" : "");
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "×"; del.title = "消す";
+        del.addEventListener("click", async () => {
+          try { await api("DELETE", "/api/dept/lessons/" + x.id); await loadTalks(); } catch (err) { alert(err.message); }
+        });
+        li.appendChild(del);
+        ul.appendChild(li);
+      }
+      const inp = les.querySelector(".add input");
+      les.querySelector(".add button").addEventListener("click", async () => {
+        if (!inp.value.trim()) return;
+        try { await api("POST", "/api/dept/lessons", { text: inp.value }); await loadTalks(); } catch (err) { alert(err.message); }
+      });
+      box.appendChild(les);
+      // 雑談の設定
+      const bar = document.createElement("div");
+      bar.className = "chatbar";
+      bar.innerHTML = '<label><input type="checkbox"> 毎日夕方6時に雑談する（1回 約1円）</label><button type="button">☕ 今すぐ雑談させる</button>';
+      const cb = bar.querySelector("input");
+      cb.checked = data.chat.enabled;
+      cb.addEventListener("change", async () => {
+        try { await api("PUT", "/api/dept/chat", { enabled: cb.checked }); } catch (err) { alert(err.message); cb.checked = !cb.checked; }
+      });
+      const now = bar.querySelector("button");
+      now.addEventListener("click", async () => {
+        now.disabled = true; now.textContent = "雑談しています…（30秒ほど）";
+        try {
+          const r = await api("POST", "/api/dept/chat");
+          loadUsage();
+          await loadTalks();
+          renderTalk(r.talk); tkdlg.showModal();
+        } catch (err) { alert(err.message); }
+        now.disabled = false; now.textContent = "☕ 今すぐ雑談させる";
+      });
+      box.appendChild(bar);
+      // 会議・雑談の一覧
+      if (!data.talks.length) {
+        const p = document.createElement("p"); p.className = "hint2";
+        p.textContent = "会議と雑談の記録はまだありません。案件の設計を承認するとキックオフ会議、完成すると振り返り会議が開かれます。";
+        box.appendChild(p);
+      }
+      for (const t of data.talks) {
+        const card = document.createElement("div");
+        card.className = "tcard";
+        card.innerHTML = '<div class="t"></div><div class="meta"></div>';
+        card.querySelector(".t").textContent = (TALK_KIND[t.kind] || "") + "　" + t.title.replace(/^[^：]+：/, "");
+        card.querySelector(".meta").textContent = t.created_at.slice(0, 16).replace("T", " ") + (t.minutes_edited ? "　議事録：部長が修正済み" : "");
+        card.addEventListener("click", async () => {
+          try { renderTalk((await api("GET", "/api/dept/talks/" + t.id)).talk); tkdlg.showModal(); } catch (err) { alert(err.message); }
+        });
+        box.appendChild(card);
+      }
+    }
+    function renderTalk(t) {
+      openTalk = t;
+      document.getElementById("tktitle").textContent = (TALK_KIND[t.kind] || "") + "　" + t.title.replace(/^[^：]+：/, "");
+      document.getElementById("tkmeta").textContent = t.created_at.slice(0, 16).replace("T", " ") + "　約" + t.cost_jpy + "円";
+      const box = document.getElementById("tklines");
+      box.innerHTML = "";
+      for (const l of t.lines) {
+        const row = document.createElement("div");
+        row.className = "hitem";
+        const m = memberById(l.member_id);
+        row.innerHTML = m ? avatarSvg(m.look) : '<div class="boss">？</div>';
+        const body = document.createElement("div");
+        body.innerHTML = '<div class="who"></div><div class="txt"></div>';
+        body.querySelector(".who").textContent = l.name + (m ? "（" + m.role + "）" : "");
+        body.querySelector(".txt").textContent = l.text;
+        row.appendChild(body);
+        box.appendChild(row);
+      }
+      const hasMin = t.kind !== "chat";
+      document.getElementById("tkminbox").hidden = !hasMin;
+      document.getElementById("tkmin").textContent = t.minutes || "";
+      document.getElementById("tkmin").hidden = false;
+      document.getElementById("tkminedit").hidden = true;
+      document.getElementById("tkedited").textContent = t.minutes_edited ? "（部長が修正済み）" : "";
+      document.getElementById("tkedit").hidden = !hasMin;
+      document.getElementById("tksave").hidden = true;
+    }
+    document.getElementById("tkclose").addEventListener("click", () => tkdlg.close());
+    document.getElementById("tkedit").addEventListener("click", () => {
+      const ed = document.getElementById("tkminedit");
+      ed.value = openTalk.minutes || "";
+      ed.hidden = false;
+      document.getElementById("tkmin").hidden = true;
+      document.getElementById("tkedit").hidden = true;
+      document.getElementById("tksave").hidden = false;
+      ed.focus();
+    });
+    document.getElementById("tksave").addEventListener("click", async () => {
+      try {
+        const r = await api("PUT", "/api/dept/talks/" + openTalk.id, { minutes: document.getElementById("tkminedit").value });
+        renderTalk(r.talk);
+        await loadTalks();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("tkdelete").addEventListener("click", async () => {
+      if (!confirm("この記録を削除しますか？")) return;
+      try { await api("DELETE", "/api/dept/talks/" + openTalk.id); tkdlg.close(); await loadTalks(); } catch (err) { alert(err.message); }
+    });
     async function pjAction(action, body) {
       try {
         renderProject((await api("POST", "/api/dept/projects/" + openProject.id + "/" + action, body)).project);

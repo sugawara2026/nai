@@ -42,6 +42,7 @@ Resources:
           NAI_SETTINGS_TABLE: !Ref SettingsTable
           NAI_HOUSEHOLD_TABLE: !Ref HouseholdTable
           NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
+          NAI_DEPT_TALKS_TABLE: !Ref DeptTalksTable
           NAI_DEPT_WORKER: nai-dept-worker
           NAI_BRIEFING_TOPIC_ARN: !Ref BriefingTopic
           NAI_BUCKET: !Sub "nai-files-${AWS::AccountId}"
@@ -79,6 +80,8 @@ Resources:
             TableName: !Ref HouseholdTable
         - DynamoDBCrudPolicy:
             TableName: !Ref DeptProjectsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeptTalksTable
         - LambdaInvokePolicy:
             FunctionName: nai-dept-worker
         - SNSPublishMessagePolicy:
@@ -100,6 +103,7 @@ Resources:
         Variables:
           NAI_DEPT_WORKER: nai-dept-worker
           NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
+          NAI_DEPT_TALKS_TABLE: !Ref DeptTalksTable
           NAI_SETTINGS_TABLE: !Ref SettingsTable
           NAI_USAGE_TABLE: !Ref UsageTable
           NAI_FILES_TABLE: !Ref FilesTable
@@ -108,7 +112,9 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref DeptProjectsTable
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeptTalksTable
+        - DynamoDBCrudPolicy:
             TableName: !Ref SettingsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsageTable
@@ -127,6 +133,44 @@ Resources:
               Resource:
                 - arn:aws:bedrock:*::foundation-model/*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
+
+  # AIデジタル部の雑談。毎日夕方6時に、2〜3人が短く話す（画面でオフにできる）
+  DeptChatFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: nai-dept-chat
+      CodeUri: .build/web.zip
+      Handler: dept_talk.chat_handler
+      MemorySize: 256
+      Timeout: 300
+      Environment:
+        Variables:
+          NAI_DEPT_TALKS_TABLE: !Ref DeptTalksTable
+          NAI_DEPT_PROJECTS_TABLE: !Ref DeptProjectsTable
+          NAI_SETTINGS_TABLE: !Ref SettingsTable
+          NAI_USAGE_TABLE: !Ref UsageTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeptTalksTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeptProjectsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SettingsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsageTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/*
+                - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
+      Events:
+        EveryEvening:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 18 * * ? *)
+            ScheduleExpressionTimezone: Asia/Tokyo
 
   # 毎朝のお知らせ。15分ごとに起動し、設定した時刻になっていれば作って送る
   BriefingFunction:
@@ -208,6 +252,21 @@ Resources:
           AttributeType: S
       KeySchema:
         - AttributeName: project_id
+          KeyType: HASH
+
+  # AIデジタル部の会議と雑談
+  DeptTalksTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: nai-dept-talks
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: talk_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: talk_id
           KeyType: HASH
 
   # バトラーなどの設定

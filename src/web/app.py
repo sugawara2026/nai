@@ -23,6 +23,7 @@ import butler
 import config
 import dept
 import dept_projects
+import dept_talk
 import dept_work
 import files
 import household
@@ -895,6 +896,78 @@ def dept_project_zip(project_id):
     name = "dept-" + datetime.now(JST).strftime("%Y%m%d") + "-" + project_id[:8] + ".zip"
     return Response(data, mimetype="application/zip",
                     headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+# ---- AIデジタル部：会議・雑談・部の覚えておくこと（v13 D4） ----
+
+@app.get("/api/dept/talks")
+@login_required
+def dept_talks_list():
+    try:
+        talks = [dept_talk.public_talk(t) for t in dept_talk.list_talks()]
+        lessons = dept_talk.get_lessons()
+        chat = dept_talk.chat_settings()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(talks=talks, lessons=lessons, chat=chat)
+
+
+@app.route("/api/dept/talks/<talk_id>", methods=["GET", "PUT", "DELETE"])
+@login_required
+def dept_talk_one(talk_id):
+    if not valid_id(talk_id):
+        return jsonify(error="会議の指定が正しくありません。"), 400
+    try:
+        if request.method == "DELETE":
+            dept_talk.delete_talk(talk_id)
+            return jsonify(ok=True)
+        if request.method == "PUT":
+            dept_talk.update_minutes(talk_id, (request.get_json(silent=True) or {}).get("minutes"))
+        item = dept_talk.get_talk(talk_id)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return jsonify(error="その会議は見つかりません。"), 404
+        return aws_error(e, "DynamoDB")
+    except BotoCoreError as e:
+        return aws_error(e, "DynamoDB")
+    if not item:
+        return jsonify(error="その会議は見つかりません。"), 404
+    return jsonify(talk=dept_talk.public_talk(item, full=True))
+
+
+@app.route("/api/dept/chat", methods=["POST", "PUT"])
+@login_required
+def dept_chat():
+    """POST：今すぐ雑談させる / PUT：毎日の雑談のオン・オフ"""
+    try:
+        if request.method == "PUT":
+            dept_talk.set_chat_enabled((request.get_json(silent=True) or {}).get("enabled", True))
+            return jsonify(chat=dept_talk.chat_settings())
+        recent = [p["title"] for p in dept_projects.list_all()[:3]]
+        item = dept_talk.run_chat(recent)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "AWS")
+    return jsonify(talk=dept_talk.public_talk(item, full=True))
+
+
+@app.route("/api/dept/lessons", methods=["POST"])
+@app.route("/api/dept/lessons/<lesson_id>", methods=["DELETE"])
+@login_required
+def dept_lessons(lesson_id=None):
+    """部の覚えておくこと：部長が足す / 消す"""
+    try:
+        if request.method == "DELETE":
+            lessons = dept_talk.delete_lesson(lesson_id)
+        else:
+            text = str((request.get_json(silent=True) or {}).get("text", "")).strip()
+            if not text:
+                return jsonify(error="覚えておくことを入力してください。"), 400
+            lessons = dept_talk.save_lessons(dept_talk.get_lessons() + [{"text": text, "from": "部長"}])
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(lessons=lessons)
 
 
 # ---- 出張の予定（v11） ----
