@@ -157,7 +157,7 @@ def test_text_only_models_get_files_as_text(monkeypatch):
     import app as nai_app
     item = {"file_id": "f1", "name": "memo.txt", "ext": "txt"}
     monkeypatch.setattr(nai_app.files, "extract_text", lambda f: "中身のテキスト")
-    msgs = nai_app.build_messages([], "要約して", [item], [], text_only=True)
+    msgs = nai_app.build_messages([], "要約して", [item], [], images=False, documents=False)
     blocks = msgs[-1]["content"]
     assert all("document" not in b and "image" not in b for b in blocks)
     assert "中身のテキスト" in blocks[0]["text"]

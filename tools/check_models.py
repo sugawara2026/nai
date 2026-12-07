@@ -13,15 +13,25 @@ REGION = "ap-northeast-1"
 
 # 調べるモデル（Bedrock の推論プロファイル ID）
 CANDIDATES = [
+    # Anthropic（Claude）
+    "jp.anthropic.claude-sonnet-4-6",
+    "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
     "global.anthropic.claude-sonnet-5-5",
     "jp.anthropic.claude-haiku-5-5",
-    "global.anthropic.claude-haiku-5-5",
-    "jp.anthropic.claude-opus-5-5",
-    "jp.anthropic.claude-sonnet-4-6",
-    "global.anthropic.claude-sonnet-4-6",
-    "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
-    "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
-    # v13 AIデジタル部の下書き・テスト担当
+    # Amazon（Nova）
+    "jp.amazon.nova-2-lite-v1:0",
+    "apac.amazon.nova-pro-v1:0",
+    "apac.amazon.nova-micro-v1:0",
+    # OpenAI（オープンモデル）
+    "openai.gpt-oss-120b-1:0",
+    "openai.gpt-oss-20b-1:0",
+    # DeepSeek / Mistral / Moonshot / Z.AI
+    "deepseek.v3.2",
+    "mistral.mistral-large-3-675b-instruct",
+    "moonshotai.kimi-k2.5",
+    "zai.glm-5",
+    # Qwen
+    "qwen.qwen3-235b-a22b-2507-v1:0",
     "qwen.qwen3-coder-480b-a35b-v1:0",
     "qwen.qwen3-coder-30b-a3b-v1:0",
 ]

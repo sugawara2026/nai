@@ -87,7 +87,8 @@ def public_models():
     for m in config.MODELS:
         # 日本語はおおよそ 1 文字 ≒ 1 トークンとして計算する
         per_1000_chars = 1000 * m["output_usd"] / 1_000_000 * config.USD_JPY
-        result.append({**m, "jpy_per_1000_chars": round(per_1000_chars, 1)})
+        # 安いモデルは 0.0 円にならないよう、1円未満は小数2けたまで出す
+        result.append({**m, "jpy_per_1000_chars": round(per_1000_chars, 1 if per_1000_chars >= 1 else 2)})
     return result
 
 
@@ -101,13 +102,13 @@ MAX_DOCUMENTS_PER_REQUEST = 5
 MAX_IMAGES_PER_REQUEST = 20
 
 
-def build_messages(past, text, attached, project_files, text_only=False):
+def build_messages(past, text, attached, project_files, images=True, documents=True):
     """Claude に送る会話を組み立てる
 
     - これまでの発言（新しい方から最大 MAX_MESSAGES 件）。前に添付したファイルも、もう一度渡す
     - 今回の発言。プロジェクトの参考ファイルと、今回の添付ファイルを、文章の前に付ける
     - ファイルの数が上限を超えたら、古い発言のファイルから省略する
-    - text_only のモデル（Qwen など）には、文書は文字にして渡し、画像は渡さない
+    - 画像を見られないモデルには画像を渡さず、文書を読めないモデルには文書を文字にして渡す
     """
     items = past[-config.MAX_MESSAGES:]
     while items and items[0]["role"] != "user":
@@ -146,10 +147,9 @@ def build_messages(past, text, attached, project_files, text_only=False):
         for f in file_items:
             if (i, f["file_id"]) not in keep:
                 skipped.append(f["name"])
-            elif text_only:
-                if files.ALLOWED[f["ext"]][0] == "image":
-                    body += f"\n\n（画像「{f['name']}」は、このモデルでは見られません）"
-                    continue
+            elif files.ALLOWED[f["ext"]][0] == "image" and not images:
+                body += f"\n\n（画像「{f['name']}」は、このモデルでは見られません）"
+            elif files.ALLOWED[f["ext"]][0] == "document" and not documents:
                 try:
                     content = files.extract_text(f)[:20000]
                     blocks.append({"text": f"【添付ファイル：{f['name']}】\n{content}"})
@@ -1080,9 +1080,10 @@ def chat():
             yield ndjson({"type": "error", "error": message})
             return
 
-        if model.get("text_only") and (attached or project_files or any(m.get("file_ids") for m in past)):
-            try:  # 画像やファイルを直接読めないモデルには、文字にして渡し直す
-                messages = build_messages(past, text, attached, project_files, text_only=True)
+        can_images, can_docs = model.get("images", True), model.get("documents", True)
+        if (not can_images or not can_docs) and (attached or project_files or any(m.get("file_ids") for m in past)):
+            try:  # 画像や文書を直接読めないモデルには、読める形にして渡し直す
+                messages = build_messages(past, text, attached, project_files, images=can_images, documents=can_docs)
             except (BotoCoreError, ClientError) as e:
                 message, _ = aws_error_message(e, "S3")
                 yield ndjson({"type": "error", "error": message})

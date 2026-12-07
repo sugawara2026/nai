@@ -51,8 +51,7 @@ Resources:
                 - bedrock:InvokeModel
                 - bedrock:InvokeModelWithResponseStream
               Resource:
-                - arn:aws:bedrock:*::foundation-model/anthropic.*
-                - arn:aws:bedrock:*::foundation-model/qwen.*
+                - arn:aws:bedrock:*::foundation-model/*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
         # 設定値（/nai/ で始まるもの）を読む権限
         - SSMParameterReadPolicy:
@@ -114,8 +113,7 @@ Resources:
               Action:
                 - bedrock:InvokeModel
               Resource:
-                - arn:aws:bedrock:*::foundation-model/anthropic.*
-                - arn:aws:bedrock:*::foundation-model/qwen.*
+                - arn:aws:bedrock:*::foundation-model/*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
       Events:
         Every15Minutes:
