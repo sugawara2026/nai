@@ -22,6 +22,7 @@ import agents
 import butler
 import config
 import dept
+import dept_battle
 import dept_deploy
 import dept_projects
 import dept_talk
@@ -840,12 +841,14 @@ def dept_project_cancel(project_id):
 def dept_project_action(project_id, action):
     """部長の操作：承認 / やり直し / コメント / 再開 / このまま完成"""
     if not valid_id(project_id) or action not in (
-            "approve", "redo", "comment", "resume", "finish", "deploy", "teardown", "fixtests"):
+            "approve", "redo", "comment", "resume", "finish", "deploy", "teardown", "fixtests", "judge"):
         return jsonify(error="操作の指定が正しくありません。"), 400
     data = request.get_json(silent=True) or {}
     try:
         if action == "approve":
-            dept_work.approve(project_id)
+            dept_work.approve(project_id, data.get("battle_files"), data.get("battle_models"))
+        elif action == "judge":
+            dept_battle.judge(project_id, data.get("choice"))
         elif action == "redo":
             dept_work.redo(project_id, data.get("reason"))
         elif action == "resume":
@@ -977,6 +980,17 @@ def dept_lessons(lesson_id=None):
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
     return jsonify(lessons=lessons)
+
+
+@app.get("/api/dept/battles")
+@login_required
+def dept_battles():
+    """モデルの対決の成績"""
+    try:
+        return jsonify(stats=dept_battle.stats(), recent=dept_battle.recent(),
+                       default_models=dept_battle.DEFAULT_MODELS)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
 
 
 # ---- 出張の予定（v11） ----

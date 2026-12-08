@@ -23,6 +23,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 import config
 import dept
+import dept_battle
 import dept_projects as dp
 import dept_talk
 import files
@@ -407,6 +408,9 @@ def do_implementation_unit(item):
         _meeting(item, "kickoff", read_artifact(item["project_id"], "docs/design.md"))
         dp.update_fields(item["project_id"], {"kickoff_done": True})
         return
+    if item.get("pending_battle") and item["pending_battle"].get("choice"):  # D6：判定が出た対決の続き
+        dept_battle.finish(item)
+        return
     queue = list(item.get("impl_queue") or [])
     if not queue:
         rin = _member("m06")
@@ -423,6 +427,9 @@ def do_implementation_unit(item):
     base = impl_context(item, path, f["owner"], item.get("review_feedback", "") if fixing else "")
     part = "修正" if fixing else "実装"
     stopped = False
+    if not fixing and path in (item.get("battle_files") or []):
+        dept_battle.run(item, path, f, base)  # D6：2つのモデルで書き比べて、部長の判定を待つ
+        return
     if fixing:
         # 差し戻し・テストやデプロイの失敗：白石が、指摘されたファイルだけを直す
         rin = _member("m06")
@@ -631,11 +638,17 @@ def do_finish(item):
 
 # ---- 部長の操作 ----
 
-def approve(project_id):
+def approve(project_id, battle_files=None, battle_models=None):
     item = dp.get(project_id)
-    if not item or item["status"] != "承認待ち":
+    if not item or item["status"] != "承認待ち" or item.get("pending_battle"):
         raise ValueError("承認できる状態ではありません。")
     stage = item["stage"]
+    if stage == "設計":  # D6：対決させるファイルとモデル
+        files, models = dept_battle.check_setup(item.get("plan", []), battle_files, battle_models)
+        dp.update_fields(project_id, {"battle_files": files, "battle_models": models})
+        if files:
+            names = "、".join((config.find_model(m) or {}).get("name", m) for m in models)
+            dp.append_history(project_id, "", "部長", f"対決させるファイル：{'、'.join(files)}（{names}）")
     approvals = dict(item.get("approvals") or {})
     approvals[stage] = datetime.now(JST).isoformat(timespec="seconds")
     dp.update_fields(project_id, {"approvals": approvals, "status": "進行中"})
@@ -650,7 +663,7 @@ def approve(project_id):
 
 def redo(project_id, reason):
     item = dp.get(project_id)
-    if not item or item["status"] != "承認待ち":
+    if not item or item["status"] != "承認待ち" or item.get("pending_battle"):
         raise ValueError("やり直しを頼める状態ではありません。")
     reason = str(reason or "").strip()[:2000]
     if not reason:

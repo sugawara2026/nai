@@ -210,7 +210,7 @@ def set_artifact(project_id, path, meta):
 
 # 料金の内訳を記録する項目の名前（段階ごと。会議は別に数える）
 COST_PARTS = {"受付": "cs_intake", "要件定義": "cs_req", "設計": "cs_design", "実装": "cs_impl", "テスト": "cs_test",
-              "レビュー": "cs_review", "完成": "cs_finish", "会議": "cs_meeting", "修正": "cs_fix"}
+              "レビュー": "cs_review", "完成": "cs_finish", "会議": "cs_meeting", "修正": "cs_fix", "対決": "cs_battle"}
 
 
 def add_cost_atomic(project_id, micro_usd, part=""):
@@ -314,6 +314,10 @@ def public(item, with_history=False):
         "rework": {k: int(v) for k, v in item.get("rework", {}).items()},
         "owner_id": item.get("working_member") or STAGE_OWNERS.get(stage, "m01"),
         "running": bool(item.get("running")),
+        "plan": [{"path": f["path"], "owner": f.get("owner", ""), "purpose": f.get("purpose", "")}
+                 for f in item.get("plan", [])],
+        "battle_files": list(item.get("battle_files", [])),
+        "battle": _battle_public(item.get("pending_battle")),
         "working_on": item.get("working_on", ""),
         "pause_reason": item.get("pause_reason", ""),
         "artifacts": sorted(
@@ -326,6 +330,14 @@ def public(item, with_history=False):
     if with_history:
         out["history"] = list(item.get("history", []))
     return out
+
+
+def _battle_public(b):
+    """判定待ちの対決。どちらのモデルが書いたかは、判定まで見せない"""
+    if not b:
+        return None
+    return {"path": b["path"], "left": "drafts/battle-left/" + b["path"], "right": "drafts/battle-right/" + b["path"],
+            "choice": b.get("choice", "")}
 
 
 def notify(subject, text):

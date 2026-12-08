@@ -261,6 +261,20 @@
     #tkmin { white-space: pre-wrap; font-size: 13px; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px;
       padding: 10px; max-height: 30vh; overflow-y: auto; }
     #tkminedit { width: 100%; height: 30vh; box-sizing: border-box; font-size: 13px; }
+    /* D6：対決 */
+    .bset { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #fcd34d; }
+    .bset label { display: block; font-size: 12px; margin: 2px 0; }
+    .bset select { font-size: 12px; padding: 3px; max-width: 45%; }
+    .bpanes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .bpanes pre { margin: 0; max-height: 45vh; overflow: auto; font-size: 11px; background: #fff; border: 1px solid #e7e5e4;
+      border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-word; }
+    .bpanes h4 { margin: 0 0 4px; font-size: 13px; text-align: center; }
+    @media (max-width: 760px) { .bpanes { grid-template-columns: 1fr; } }
+    #dbattles table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #dbattles th, #dbattles td { padding: 6px 8px; border-bottom: 1px solid #f5f5f4; text-align: left; }
+    #dbattles td.n { text-align: right; }
+    #dbattles .bar { height: 8px; background: #f5f5f4; border-radius: 4px; overflow: hidden; min-width: 60px; }
+    #dbattles .bar span { display: block; height: 100%; background: #1d4ed8; }
     #praddfile { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
     #prfiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
     #prfiles span { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 2px 8px; }
@@ -561,6 +575,7 @@
       <button type="button" class="on" data-tab="members">部員</button>
       <button type="button" data-tab="projects">案件</button>
       <button type="button" data-tab="talks">会議・雑談</button>
+      <button type="button" data-tab="battles">対決</button>
     </div>
     <div id="dmembers">
     <div id="dready" hidden>
@@ -571,7 +586,8 @@
     </div>
     <div id="dprojects" hidden></div>
     <div id="dtalks" hidden></div>
-    <p class="hint2">Qwen と Claude の対決（D6）は、これから追加します。</p>
+    <div id="dbattles" hidden style="max-height:68vh;overflow-y:auto"></div>
+    <p class="hint2">設計の承認のときに「対決させるファイル」を選ぶと、2つのモデルの書き比べを部長が判定できます。</p>
     <div class="dlg-buttons">
       <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
     </div>
@@ -1415,6 +1431,7 @@
       document.getElementById("dmembers").hidden = tab !== "members";
       document.getElementById("dprojects").hidden = tab !== "projects";
       document.getElementById("dtalks").hidden = tab !== "talks";
+      document.getElementById("dbattles").hidden = tab !== "battles";
     }
     for (const b of document.querySelectorAll(".dtabs button")) {
       b.addEventListener("click", async () => {
@@ -1424,6 +1441,9 @@
         }
         if (b.dataset.tab === "talks") {
           try { await loadTalks(); } catch (err) { alert(err.message); }
+        }
+        if (b.dataset.tab === "battles") {
+          try { await loadBattles(); } catch (err) { alert(err.message); }
         }
       });
     }
@@ -1587,7 +1607,8 @@
         row.className = "hitem";
         const m = memberById(h.member_id);
         if (m) row.innerHTML = avatarSvg(m.look);
-        else row.innerHTML = '<div class="boss">部長</div>';
+        else if (h.name === "部長") row.innerHTML = '<div class="boss">部長</div>';
+        else row.innerHTML = '<div class="boss" style="background:#78716c">🤖</div>';
         const body = document.createElement("div");
         body.innerHTML = '<div class="who"></div><div class="txt"></div>';
         body.querySelector(".who").textContent = h.name + "　" + h.at.slice(5, 16).replace("T", " ");
@@ -1615,15 +1636,21 @@
         b.addEventListener("click", fn);
         return b;
       };
+      if (pj.status === "承認待ち" && pj.battle) {
+        box.className = "wait";
+        renderBattle(box, pj, btn);
+        return;
+      }
       if (pj.status === "承認待ち") {
         box.className = "wait";
         p("「" + pj.stage + "」が終わりました。下の成果物を確かめて、承認するか、やり直しを頼んでください。");
         const ta = document.createElement("textarea");
         ta.placeholder = "やり直してほしい点（やり直しのときだけ）";
         box.appendChild(ta);
+        const battle = pj.stage === "設計" && pj.plan && pj.plan.length ? battleSetup(box, pj) : null;
         const row = document.createElement("div"); row.className = "row";
         row.append(
-          btn("✅ 承認して次へ", "primary", () => pjAction("approve", {})),
+          btn("✅ 承認して次へ", "primary", () => pjAction("approve", battle ? battle() : {})),
           btn("↩ やり直しを頼む", "", () => {
             if (!ta.value.trim()) { alert("やり直してほしい点を書いてください。"); ta.focus(); return; }
             pjAction("redo", { reason: ta.value });
@@ -1699,6 +1726,93 @@
         box.hidden = true;
       }
     }
+    // D6：設計の承認のときに、対決させるファイルと2つのモデルを選ぶ
+    const BATTLE_DEFAULT = ["qwen.qwen3-coder-480b-a35b-v1:0", "jp.anthropic.claude-sonnet-4-6"];
+    function battleSetup(box, pj) {
+      const wrap = document.createElement("div");
+      wrap.className = "bset";
+      wrap.innerHTML = "<b>⚔️ 対決させるファイル（任意）</b><span class='hint2'>　チェックしたファイルは、2つのモデルが書き比べ、部長が判定します（1ファイル 10〜20円ほど）</span>";
+      const boxes = [];
+      for (const f of pj.plan) {
+        const lb = document.createElement("label");
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = f.path;
+        lb.append(cb, " " + f.path + (f.purpose ? "（" + f.purpose + "）" : ""));
+        wrap.appendChild(lb); boxes.push(cb);
+      }
+      const sels = [document.createElement("select"), document.createElement("select")];
+      const line = document.createElement("div");
+      line.style.marginTop = "6px";
+      line.append("対戦：", sels[0], " 対 ", sels[1]);
+      sels.forEach((sel, i) => { fillModelOptions(sel, (m) => m.name); sel.value = BATTLE_DEFAULT[i]; });
+      wrap.appendChild(line);
+      box.appendChild(wrap);
+      return () => ({ battle_files: boxes.filter((b) => b.checked).map((b) => b.value),
+                      battle_models: sels.map((s) => s.value) });
+    }
+    // D6：書き比べの判定（どちらのモデルかは伏せる）
+    async function renderBattle(box, pj, btn) {
+      const b = pj.battle;
+      const head = document.createElement("div");
+      head.innerHTML = "<b>⚔️ 書き比べ：</b>";
+      head.append(b.path + "　どちらが書いたかは伏せてあります。読みやすさ・正しさ・安全さで判定してください。");
+      box.appendChild(head);
+      if (b.choice) {
+        const d = document.createElement("div"); d.textContent = "判定を受け付けました。仕上げています…"; box.appendChild(d);
+        return;
+      }
+      const panes = document.createElement("div"); panes.className = "bpanes";
+      const left = document.createElement("div"), right = document.createElement("div");
+      left.innerHTML = "<h4>◀ 左</h4><pre>読み込み中…</pre>"; right.innerHTML = "<h4>右 ▶</h4><pre>読み込み中…</pre>";
+      panes.append(left, right); box.appendChild(panes);
+      const row = document.createElement("div"); row.className = "row";
+      row.append(btn("◀ 左の勝ち", "primary", () => pjAction("judge", { choice: "left" })),
+                 btn("引き分け", "", () => pjAction("judge", { choice: "draw" })),
+                 btn("右の勝ち ▶", "primary", () => pjAction("judge", { choice: "right" })));
+      box.appendChild(row);
+      for (const [el, path] of [[left, b.left], [right, b.right]]) {
+        try {
+          const r = await api("GET", "/api/dept/projects/" + pj.id + "/artifact?path=" + encodeURIComponent(path));
+          el.querySelector("pre").textContent = r.text;
+        } catch (err) { el.querySelector("pre").textContent = err.message; }
+      }
+    }
+    // D6：対決の成績
+    async function loadBattles() {
+      const data = await api("GET", "/api/dept/battles");
+      const box = document.getElementById("dbattles");
+      box.innerHTML = "<h3 style='margin:4px 0 8px;font-size:15px'>⚔️ モデルの成績</h3>";
+      if (!data.stats.length) {
+        const p = document.createElement("p"); p.className = "hint2";
+        p.textContent = "まだ対決はありません。設計を承認するときに「対決させるファイル」にチェックを付けると、書き比べが始まります。";
+        box.appendChild(p);
+        return;
+      }
+      const t = document.createElement("table");
+      t.innerHTML = "<tr><th>モデル</th><th>勝率</th><th></th><th class='n'>勝</th><th class='n'>負</th><th class='n'>分</th><th class='n'>1回の料金</th></tr>";
+      for (const s of data.stats) {
+        const tr = document.createElement("tr");
+        const cells = [s.name, s.win_rate + "%", "", s.wins, s.losses, s.draws, "約" + s.avg_cost_jpy + "円"];
+        cells.forEach((v, i) => {
+          const td = document.createElement("td");
+          if (i === 2) td.innerHTML = '<div class="bar"><span style="width:' + s.win_rate + '%"></span></div>';
+          else td.textContent = v;
+          if (i >= 3) td.className = "n";
+          tr.appendChild(td);
+        });
+        t.appendChild(tr);
+      }
+      box.appendChild(t);
+      const h = document.createElement("h3"); h.style.cssText = "margin:14px 0 6px;font-size:15px"; h.textContent = "最近の対決";
+      box.appendChild(h);
+      for (const r of data.recent) {
+        const d = document.createElement("div"); d.className = "tcard";
+        d.style.cursor = "default";
+        d.textContent = r.at.slice(5, 16).replace("T", " ") + "　" + r.project + "／" + r.path + "　"
+          + r.left + " 対 " + r.right + "　→ " + (r.winner === "引き分け" ? "引き分け" : r.winner + " の勝ち");
+        box.appendChild(d);
+      }
+    }
+
     function renderArtifacts(pj) {
       const box = document.getElementById("pjarts");
       box.innerHTML = "";
@@ -1717,8 +1831,10 @@
         }
         const link = document.createElement("a");
         const by = memberById(a.by);
-        link.textContent = (a.path.startsWith("drafts/") ? "📝 下書き：" + a.path.slice(7) : "📄 " + a.path);
-        link.title = (by ? by.name + "　" : "") + a.at.slice(5, 16).replace("T", " ");
+        link.textContent = a.path.startsWith("drafts/battle-") ? "⚔️ 書き比べ（" + (a.path.includes("-left/") ? "左" : "右") + "）：" + a.path.replace(/^drafts\/battle-(left|right)\//, "")
+          : a.path.startsWith("drafts/") ? "📝 下書き：" + a.path.slice(7) : "📄 " + a.path;
+        // 書き比べは、判定まで書いた人（モデル）がわからないようにする
+        link.title = (by && !a.path.startsWith("drafts/battle-") ? by.name + "　" : "") + a.at.slice(5, 16).replace("T", " ");
         link.addEventListener("click", () => viewArtifact(pj.id, a.path));
         box.appendChild(link);
       }

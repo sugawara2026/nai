@@ -310,3 +310,31 @@ def test_meetings_use_cheap_model():
     import dept_talk as dt
     assert dt._talk_model({"model_id": "jp.anthropic.claude-sonnet-4-6"}) == dt.CHEAP_MODEL
     assert dt._talk_model({"model_id": "qwen.qwen3-coder-480b-a35b-v1:0"}).startswith("qwen.")
+
+
+# ---- AIデジタル部：対決 ----
+
+def test_battle_setup_checks():
+    import dept_battle as db
+    plan = [{"path": "backend/app.py"}, {"path": "template.yaml"}]
+    assert db.check_setup(plan, [], None) == ([], [])
+    files, models = db.check_setup(plan, ["backend/app.py", "nope.py"], None)
+    assert files == ["backend/app.py"] and models == db.DEFAULT_MODELS
+    with pytest.raises(ValueError):
+        db.check_setup(plan, ["backend/app.py"], ["deepseek.v3.2", "deepseek.v3.2"])
+    with pytest.raises(ValueError):
+        db.check_setup(plan, ["backend/app.py"], ["deepseek.v3.2", "no-such-model"])
+
+
+def test_battle_stats(monkeypatch):
+    import dept_battle as db
+    a, b = "qwen.qwen3-coder-480b-a35b-v1:0", "jp.anthropic.claude-sonnet-4-6"
+    recs = [
+        {"at": "2026-12-08T10:00:00", "path": "x", "left": {"model_id": a, "cost": 1000}, "right": {"model_id": b, "cost": 9000}, "choice": "left"},
+        {"at": "2026-12-08T11:00:00", "path": "y", "left": {"model_id": b, "cost": 9000}, "right": {"model_id": a, "cost": 1000}, "choice": "draw"},
+    ]
+    monkeypatch.setattr(db, "records", lambda: recs)
+    s = {x["model_id"]: x for x in db.stats()}
+    assert (s[a]["wins"], s[a]["draws"], s[a]["win_rate"]) == (1, 1, 75)
+    assert (s[b]["losses"], s[b]["draws"], s[b]["win_rate"]) == (1, 1, 25)
+    assert db.recent()[0]["winner"] == "引き分け"
