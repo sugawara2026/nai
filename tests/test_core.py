@@ -338,3 +338,53 @@ def test_battle_stats(monkeypatch):
     assert (s[a]["wins"], s[a]["draws"], s[a]["win_rate"]) == (1, 1, 75)
     assert (s[b]["losses"], s[b]["draws"], s[b]["win_rate"]) == (1, 1, 25)
     assert db.recent()[0]["winner"] == "引き分け"
+
+
+# ---- v14：予定（Google カレンダー）と TODO ----
+
+def test_gcal_event_bodies(monkeypatch):
+    import gcal
+    sent = []
+
+    def fake_call(method, path, params=None, body=None):
+        sent.append(body)
+        return {"id": "e1", "summary": body["summary"], "start": body["start"], "end": body["end"]}
+
+    monkeypatch.setattr(gcal, "_call", fake_call)
+    monkeypatch.setattr(gcal, "_cal", lambda: "/calendars/me")
+    ev = gcal.add_event("歯医者", "2026-12-09 10:00")
+    assert (ev["start"], ev["end"], ev["all_day"]) == ("2026-12-09 10:00", "2026-12-09 11:00", False)
+    gcal.add_event("旅行", "2026-12-12", "2026-12-13")
+    assert sent[-1]["start"] == {"date": "2026-12-12"} and sent[-1]["end"] == {"date": "2026-12-14"}
+    with pytest.raises(ValueError):
+        gcal.add_event("x", "明日")
+    with pytest.raises(ValueError):
+        gcal.add_event("x", "2026-12-09 10:00", "2026-12-09 09:00")
+
+
+def test_todo_order_and_brief(monkeypatch):
+    import copy
+
+    import todo
+
+    class FakeTable:
+        data = {}
+
+        def get_item(self, Key):
+            v = self.data.get(Key["key"])
+            return {"Item": copy.deepcopy(v)} if v else {}
+
+        def put_item(self, Item):
+            self.data[Item["key"]] = copy.deepcopy(Item)
+
+    monkeypatch.setattr(todo, "_table", lambda: FakeTable())
+    a = todo.add("見積もり", "2099-01-10")
+    b = todo.add("牛乳")
+    todo.add("古い", "2000-01-01")
+    assert [t["title"] for t in todo.list_todos()] == ["古い", "見積もり", "牛乳"]
+    todo.update(b["id"], {"done": True})
+    assert [t["title"] for t in todo.list_todos(include_done=False)] == ["古い", "見積もり"]
+    assert todo.brief()["overdue"] == ["古い（期限 2000-01-01）"]
+    assert todo.delete(a["id"]) and not todo.delete("nope")
+    with pytest.raises(ValueError):
+        todo.add("x", "来週")

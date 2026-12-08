@@ -28,6 +28,8 @@ import dept_projects
 import dept_talk
 import dept_work
 import files
+import gcal
+import todo
 import household
 import outing
 import projects
@@ -589,7 +591,8 @@ BUTLER_AGENT = {
                     "天気・電車・ニュースなど、今の情報は必ず道具で確かめてからお答えください。"
                     "家計簿の記帳と、支出のご相談も承ります。"
                     "お店・商品・ホテル探しや出張の手配のお手伝いもいたしますが、予約や購入は主人ご自身にお願いします。",
-    "tools": ["datetime", "calc", "weather", "news", "train", "household", "gourmet", "shopping", "travel"],
+    "tools": ["datetime", "calc", "weather", "news", "train", "household", "gourmet", "shopping", "travel",
+              "schedule", "todo"],
 }
 
 
@@ -989,6 +992,76 @@ def dept_battles():
     try:
         return jsonify(stats=dept_battle.stats(), recent=dept_battle.recent(),
                        default_models=dept_battle.DEFAULT_MODELS)
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+
+
+# ---- 予定（Google カレンダー）と TODO（v14） ----
+
+@app.get("/api/schedule")
+@login_required
+def schedule_get():
+    """月の予定（Google カレンダー）・出張・TODO と、接続の状態"""
+    month = request.args.get("month") or datetime.now(JST).strftime("%Y-%m")
+    try:
+        first = datetime.strptime(month + "-01", "%Y-%m-%d")
+    except ValueError:
+        return jsonify(error="月は 2026-12 のような形で指定してください。"), 400
+    last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    events, error = [], ""
+    if gcal.ready():
+        try:
+            events = gcal.list_events(first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d"))
+        except RuntimeError as e:
+            error = str(e)
+    try:
+        trips = outing.list_trips(include_past=True)
+        todos = todo.list_todos()
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "DynamoDB")
+    return jsonify(month=month, events=events, error=error, trips=trips, todos=todos,
+                   google={"ready": gcal.ready(), "service_account": gcal.service_account_email()})
+
+
+@app.post("/api/schedule/events")
+@login_required
+def schedule_add():
+    d = request.get_json(silent=True) or {}
+    try:
+        ev = gcal.add_event(d.get("title"), d.get("start"), d.get("end", ""), d.get("location", ""), d.get("memo", ""))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 502
+    return jsonify(event=ev)
+
+
+@app.delete("/api/schedule/events/<path:event_id>")
+@login_required
+def schedule_delete(event_id):
+    try:
+        gcal.delete_event(event_id)
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 502
+    return jsonify(ok=True)
+
+
+@app.route("/api/todos", methods=["GET", "POST"])
+@app.route("/api/todos/<todo_id>", methods=["PUT", "DELETE"])
+@login_required
+def todos_api(todo_id=None):
+    d = request.get_json(silent=True) or {}
+    try:
+        if request.method == "POST":
+            todo.add(d.get("title"), d.get("due", ""))
+        elif request.method == "PUT":
+            if not todo.update(todo_id, d):
+                return jsonify(error="その TODO は見つかりません。"), 404
+        elif request.method == "DELETE":
+            todo.delete(todo_id)
+        return jsonify(todos=todo.list_todos())
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "DynamoDB")
 

@@ -12,6 +12,8 @@ NAI はここにある関数でそれを実行し、結果を AI に返す。
   gourmet  : グルメ           → search_restaurants（v11）
   shopping : 買い物           → search_products（v11）
   travel   : 出張・お出かけ   → search_hotels, make_route_link, add_trip, list_trips, delete_trip（v11）
+  schedule : 予定（Google カレンダー）→ list_events, add_event, delete_event（v14）
+  todo     : TODO             → add_todo, list_todos, complete_todo, delete_todo（v14）
 """
 import ast
 import math
@@ -23,6 +25,8 @@ import files
 import household
 import knowledge
 import outing
+import gcal
+import todo
 
 JST = timezone(timedelta(hours=9))
 MAX_READ_CHARS = 20000  # 1回に読むファイルの最大文字数
@@ -89,6 +93,18 @@ TOOLBOX = [
         "description": "出張の予定の登録、楽天トラベルでホテル探し、Google マップの経路のリンク作り",
         "tools": ["search_hotels", "make_route_link", "add_trip", "list_trips", "delete_trip"],
     },
+    {
+        "key": "schedule",
+        "label": "予定",
+        "description": "Google カレンダーの予定を見る・登録する・消す",
+        "tools": ["list_events", "add_event", "delete_event"],
+    },
+    {
+        "key": "todo",
+        "label": "TODO",
+        "description": "やること（TODO）を登録する・一覧を見る・終わったことにする・消す",
+        "tools": ["add_todo", "list_todos", "complete_todo", "delete_todo"],
+    },
 ]
 TOOLBOX_KEYS = [t["key"] for t in TOOLBOX]
 
@@ -114,6 +130,11 @@ PROMPT_HINTS = {
     "shopping": "商品を聞かれたら search_products で探し（必要なら並び順を変えて何回か）、値段・レビュー・送料・ポイントを表で比べて、"
                 "おすすめを理由つきで答えてください。購入はできないので、リンク先で買うよう案内してください。"
                 "楽天の情報を使ったら、最後に「Supported by Rakuten Developers」と書いてください。",
+    "schedule": "予定を言われたら、日時を get_datetime で確かめてから add_event で Google カレンダーに登録し、"
+                "登録した日時と名前を一言で伝えてください。予定を聞かれたら list_events で確かめてから答えてください。"
+                "消すときは、list_events で ID を確かめ、消してよいか部長に確認してから delete_event を使ってください。",
+    "todo": "「〇〇しなきゃ」「〇〇までに△△」と言われたら add_todo で登録してください（期限は get_datetime で確かめる）。"
+            "「〇〇終わった」と言われたら list_todos で ID を確かめて complete_todo を使ってください。",
     "travel": "出張の予定を言われたら add_trip で登録してください（日付は get_datetime で確かめる）。"
               "ホテルは search_hotels、経路は make_route_link でリンクを作り、行き先の天気は get_weather で調べてください。"
               "予約はできないので、リンク先で予約するよう案内してください。"
@@ -141,6 +162,13 @@ LABELS = {
     "add_trip": "出張の登録",
     "list_trips": "出張の予定",
     "delete_trip": "出張の取り消し",
+    "list_events": "予定を見る",
+    "add_event": "予定の登録",
+    "delete_event": "予定の削除",
+    "add_todo": "TODO の登録",
+    "list_todos": "TODO を見る",
+    "complete_todo": "TODO を完了",
+    "delete_todo": "TODO の削除",
 }
 
 # AI に見せる道具の説明（Bedrock の toolSpec の形）
@@ -323,6 +351,79 @@ SPECS = {
             "required": ["trip_id"],
         }},
     },
+    "list_events": {
+        "name": "list_events",
+        "description": "Google カレンダーの予定を、期間を指定して返す（ID・名前・始まり・終わり・終日か・場所）。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "start_date": {"type": "string", "description": "最初の日 YYYY-MM-DD（省略すると今日）"},
+                "end_date": {"type": "string", "description": "最後の日 YYYY-MM-DD（省略すると最初の日から7日後）"},
+            },
+        }},
+    },
+    "add_event": {
+        "name": "add_event",
+        "description": "Google カレンダーに予定を登録する。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "予定の名前（例：歯医者）"},
+                "start": {"type": "string", "description": "始まり「YYYY-MM-DD HH:MM」。終日の予定なら「YYYY-MM-DD」"},
+                "end": {"type": "string", "description": "終わり（省略すると1時間。終日なら最後の日 YYYY-MM-DD）"},
+                "location": {"type": "string", "description": "場所"},
+                "memo": {"type": "string", "description": "メモ"},
+            },
+            "required": ["title", "start"],
+        }},
+    },
+    "delete_event": {
+        "name": "delete_event",
+        "description": "Google カレンダーの予定を消す。event_id は list_events で調べる。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"event_id": {"type": "string", "description": "消す予定の ID"}},
+            "required": ["event_id"],
+        }},
+    },
+    "add_todo": {
+        "name": "add_todo",
+        "description": "TODO（やること）を登録する。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "やること（例：見積もりを出す）"},
+                "due": {"type": "string", "description": "期限 YYYY-MM-DD（なければ省略）"},
+            },
+            "required": ["title"],
+        }},
+    },
+    "list_todos": {
+        "name": "list_todos",
+        "description": "TODO の一覧を返す（終わっていないものが先、期限が近い順）。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"include_done": {"type": "boolean", "description": "終わったものも含める（既定 false）"}},
+        }},
+    },
+    "complete_todo": {
+        "name": "complete_todo",
+        "description": "TODO を終わったことにする。todo_id は list_todos で調べる。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"todo_id": {"type": "string", "description": "終わった TODO の ID"}},
+            "required": ["todo_id"],
+        }},
+    },
+    "delete_todo": {
+        "name": "delete_todo",
+        "description": "TODO を消す。todo_id は list_todos で調べる。",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"todo_id": {"type": "string", "description": "消す TODO の ID"}},
+            "required": ["todo_id"],
+        }},
+    },
     "get_datetime": {
         "name": "get_datetime",
         "description": "今の日付・時刻・曜日（日本時間）を返す。「今日」「明日」「何曜日」などを答えるときに使う。",
@@ -447,6 +548,34 @@ def run(name, args, allowed, context=None):
         if name == "delete_trip":
             ok = outing.delete_trip(str(args.get("trip_id", "")))
             return ({"deleted": True}, True) if ok else ({"error": "その予定は見つかりません。"}, False)
+        if name == "list_events":
+            start = args.get("start_date") or datetime.now(JST).strftime("%Y-%m-%d")
+            end = args.get("end_date") or (datetime.strptime(start, "%Y-%m-%d") + timedelta(days=7)).strftime("%Y-%m-%d")
+            try:
+                return {"events": gcal.list_events(start, end)}, True
+            except RuntimeError as e:
+                return {"error": str(e)}, False
+        if name == "add_event":
+            try:
+                return {"added": gcal.add_event(args.get("title"), args.get("start"), args.get("end", ""),
+                                                args.get("location", ""), args.get("memo", ""))}, True
+            except RuntimeError as e:
+                return {"error": str(e)}, False
+        if name == "delete_event":
+            try:
+                return {"deleted": gcal.delete_event(args.get("event_id", ""))}, True
+            except RuntimeError as e:
+                return {"error": str(e)}, False
+        if name == "add_todo":
+            return {"added": todo.add(args.get("title"), args.get("due", ""))}, True
+        if name == "list_todos":
+            return {"todos": todo.list_todos(bool(args.get("include_done")))}, True
+        if name == "complete_todo":
+            t = todo.update(str(args.get("todo_id", "")), {"done": True})
+            return ({"completed": t}, True) if t else ({"error": "その TODO は見つかりません。"}, False)
+        if name == "delete_todo":
+            ok = todo.delete(str(args.get("todo_id", "")))
+            return ({"deleted": True}, True) if ok else ({"error": "その TODO は見つかりません。"}, False)
         if name == "get_datetime":
             now = datetime.now(JST)
             return {

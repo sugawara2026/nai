@@ -19,6 +19,8 @@ import boto3
 import config
 import household
 import outing
+import gcal
+import todo
 
 JST = timezone(timedelta(hours=9))
 SETTINGS_TABLE = os.environ.get("NAI_SETTINGS_TABLE", "nai-settings")
@@ -253,6 +255,18 @@ def compose_briefing(bedrock):
             data["出張"] = trips
     except Exception as e:
         data["出張"] = {"error": f"取得できませんでした（{e}）"}
+    try:  # v14：今日の予定（Google カレンダー）と、期限が近い TODO
+        if gcal.ready():
+            day = datetime.now(JST).strftime("%Y-%m-%d")
+            data["今日の予定"] = gcal.list_events(day, day)
+    except Exception as e:
+        data["今日の予定"] = {"error": f"取得できませんでした（{e}）"}
+    try:
+        t = todo.brief()
+        if t["overdue"] or t["soon"]:
+            data["TODO"] = t
+    except Exception as e:
+        data["TODO"] = {"error": f"取得できませんでした（{e}）"}
     try:
         data["家計簿"] = household.brief()
     except Exception as e:
@@ -265,10 +279,12 @@ def compose_briefing(bedrock):
         system=[{"text": (
             "あなたは主人に仕える有能な執事（バトラー）です。集めた情報から、朝のお知らせを日本語で書いてください。\n"
             "- メールで読むので、Markdown の記号（# や ** や表）は使わず、ふつうの文字だけで書く\n"
-            "- 最初に一言のあいさつ。続けて【出張】【天気】【電車】【ニュース】【家計簿】の順に、要点を短く\n"
+            "- 最初に一言のあいさつ。続けて【今日の予定】【TODO】【出張】【天気】【電車】【ニュース】【家計簿】の順に、要点を短く\n"
             "- 天気は今日の天気・最高/最低気温・傘が要るか。電車は遅れや運休があるものだけ（なければ「平常どおり」）\n"
             "- ニュースは大事そうなものを最大5件、1件1〜2行で。最後にリンクを付ける\n"
-            "- 出張（今日か明日に出発・滞在中の予定）があれば最初に、日程・行き先・行き先の天気と傘の要否を伝える。"
+            "- 今日の予定は時刻順に1行ずつ。なければ【今日の予定】は省く\n"
+            "- TODO は期限切れを先に、次に期限が近いもの。なければ【TODO】は省く\n"
+            "- 出張（今日か明日に出発・滞在中の予定）があれば、日程・行き先・行き先の天気と傘の要否を伝える。"
             "なければ【出張】は省く\n"
             "- 家計簿は今月の支出の合計と予算を1〜2行で。予算に近い・超えた分類があれば一言注意する。"
             "記録がなければ【家計簿】は省く\n"

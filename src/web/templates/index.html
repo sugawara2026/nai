@@ -275,6 +275,42 @@
     #dbattles td.n { text-align: right; }
     #dbattles .bar { height: 8px; background: #f5f5f4; border-radius: 4px; overflow: hidden; min-width: 60px; }
     #dbattles .bar span { display: block; height: 100%; background: #1d4ed8; }
+    /* v14：予定と TODO */
+    #caldlg { width: min(1100px, 97vw); }
+    .calwrap { display: grid; grid-template-columns: 1fr 300px; gap: 12px; }
+    @media (max-width: 860px) { .calwrap { grid-template-columns: 1fr; } }
+    .calgrid { display: grid; grid-template-columns: repeat(7, 1fr); border-left: 1px solid #e7e5e4; border-top: 1px solid #e7e5e4; }
+    .calgrid .wd { font-size: 11px; text-align: center; padding: 3px; background: #fafaf9; border-right: 1px solid #e7e5e4; border-bottom: 1px solid #e7e5e4; }
+    .calgrid .wd.sun, .calgrid .day.sun .dn { color: #dc2626; } .calgrid .wd.sat, .calgrid .day.sat .dn { color: #2563eb; }
+    .calgrid .day { min-height: 74px; border-right: 1px solid #e7e5e4; border-bottom: 1px solid #e7e5e4; padding: 2px 3px;
+      font-size: 11px; cursor: pointer; overflow: hidden; }
+    .calgrid .day:hover { background: #f8fafc; }
+    .calgrid .day.out { background: #fafaf9; color: #c4c4c4; }
+    .calgrid .day.today .dn { background: #1d4ed8; color: #fff; border-radius: 10px; padding: 0 5px; }
+    .calgrid .day.sel { outline: 2px solid #93c5fd; outline-offset: -2px; }
+    .calgrid .ev { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #dbeafe;
+      color: #1e3a8a; border-radius: 3px; padding: 0 3px; margin-top: 1px; }
+    .calgrid .ev.trip { background: #fef3c7; color: #92400e; }
+    .calgrid .ev.due { background: #fee2e2; color: #991b1b; }
+    #calday { margin-top: 8px; font-size: 13px; border: 1px solid #e7e5e4; border-radius: 8px; padding: 8px; }
+    #calday .it { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+    #calday .it span { flex: 1; }
+    #calday .it button, .todo li button { border: none; background: none; cursor: pointer; color: #a8a29e; }
+    #calform { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    #calform input { padding: 4px 6px; border: 1px solid #d6d3d1; border-radius: 6px; font-size: 13px; }
+    #calform input[type=text] { width: auto; flex: 1; min-width: 120px; }
+    #calform button, .todo .add button { padding: 4px 10px; border-radius: 6px; border: none; background: #1d4ed8; color: #fff; cursor: pointer; }
+    .todo { border: 1px solid #e7e5e4; border-radius: 8px; padding: 8px; font-size: 13px; max-height: 70vh; overflow-y: auto; }
+    .todo ul { list-style: none; padding: 0; margin: 6px 0; }
+    .todo li { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; border-bottom: 1px solid #f5f5f4; }
+    .todo li span { flex: 1; }
+    .todo li.done span { text-decoration: line-through; color: #a8a29e; }
+    .todo .dueb { font-size: 11px; color: #78716c; white-space: nowrap; }
+    .todo .dueb.over { color: #dc2626; font-weight: bold; }
+    .todo .add { display: flex; flex-wrap: wrap; gap: 4px; }
+    .todo .add input { padding: 4px 6px; border: 1px solid #d6d3d1; border-radius: 6px; font-size: 13px; }
+    .todo .add input[type=text] { width: auto; flex: 1; min-width: 120px; }
+    .gwarn { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 8px; }
     #praddfile { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
     #prfiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
     #prfiles span { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 2px 8px; }
@@ -389,6 +425,7 @@
       <span id="modelinfo"></span>
     </div>
     <div>
+      <button type="button" id="calbtn" title="予定と TODO">📅</button>
       <button type="button" id="deptbtn" title="AIデジタル部">🏢</button>
       <button type="button" id="hhbtn" title="家計簿">💰</button>
       <button type="button" id="butlerbtn" title="バトラー設定（天気・電車・ニュース・毎朝のお知らせ）">🎩</button>
@@ -634,6 +671,34 @@
       <button type="button" id="pjcancel">中止する</button>
       <button type="button" id="pjedit" style="margin-left:auto">依頼を直す</button>
       <button type="button" class="primary" id="pjclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="caldlg">
+    <div class="hhead">
+      <h2>📅 予定と TODO</h2>
+      <button type="button" id="calprev" title="前の月">◀</button>
+      <span id="calmonth" style="font-weight:bold;min-width:90px;text-align:center"></span>
+      <button type="button" id="calnext" title="次の月">▶</button>
+    </div>
+    <div id="calwarn"></div>
+    <div class="calwrap">
+      <div>
+        <div class="calgrid" id="calgrid"></div>
+        <div id="calday"></div>
+      </div>
+      <div class="todo">
+        <b>✅ TODO</b>
+        <div class="add">
+          <input type="text" id="tdtitle" maxlength="200" placeholder="やること">
+          <input type="date" id="tddue" title="期限（なくてもよい）">
+          <button type="button" id="tdadd">追加</button>
+        </div>
+        <ul id="tdlist"></ul>
+      </div>
+    </div>
+    <div class="dlg-buttons">
+      <button type="button" class="primary" id="calclose" style="margin-left:auto">閉じる</button>
     </div>
   </dialog>
 
@@ -1303,6 +1368,147 @@
       } catch (err) { alert(err.message); }
       e.target.disabled = false;
       e.target.textContent = "今すぐお知らせを作る";
+    });
+
+    // ---- 予定（Google カレンダー）と TODO（v14） ----
+    const caldlg = document.getElementById("caldlg");
+    let calMonth = "", calData = null, calSel = "";
+    const ymd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const todayStr = () => ymd(new Date());
+    function calItems(day) {
+      const out = [];
+      for (const e of calData.events) {
+        const s = e.start.slice(0, 10), en = e.end.slice(0, 10);
+        if (s <= day && day <= en) out.push({ kind: "ev", text: (e.all_day ? "" : e.start.slice(11, 16) + " ") + e.title, ev: e });
+      }
+      for (const t of calData.trips) {
+        if (t.start <= day && day <= t.end) out.push({ kind: "trip", text: "🧳 " + t.area_name + (t.place ? " " + t.place : "") });
+      }
+      for (const t of calData.todos) {
+        if (!t.done && t.due === day) out.push({ kind: "due", text: "✅ " + t.title });
+      }
+      return out;
+    }
+    function renderCal() {
+      const [y, m] = calMonth.split("-").map(Number);
+      document.getElementById("calmonth").textContent = y + "年" + m + "月";
+      const warn = document.getElementById("calwarn");
+      warn.innerHTML = "";
+      if (!calData.google.ready || calData.error) {
+        const d = document.createElement("div"); d.className = "gwarn";
+        d.textContent = calData.error || "Google カレンダーが未接続です。つなぐと、ここに予定が出て、バトラーに「明日10時に歯医者」と話すだけで登録できます。";
+        if (calData.google.service_account) d.textContent += "　共有先（サービスアカウント）：" + calData.google.service_account;
+        warn.appendChild(d);
+      }
+      const grid = document.getElementById("calgrid");
+      grid.innerHTML = "";
+      ["日", "月", "火", "水", "木", "金", "土"].forEach((w, i) => {
+        const c = document.createElement("div"); c.className = "wd" + (i === 0 ? " sun" : i === 6 ? " sat" : ""); c.textContent = w; grid.appendChild(c);
+      });
+      const first = new Date(y, m - 1, 1);
+      const start = new Date(y, m - 1, 1 - first.getDay());
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+        if (i >= 35 && d.getMonth() !== m - 1) break;
+        const day = ymd(d);
+        const cell = document.createElement("div");
+        cell.className = "day" + (d.getMonth() !== m - 1 ? " out" : "") + (day === todayStr() ? " today" : "")
+          + (d.getDay() === 0 ? " sun" : d.getDay() === 6 ? " sat" : "") + (day === calSel ? " sel" : "");
+        cell.innerHTML = '<span class="dn"></span>';
+        cell.querySelector(".dn").textContent = d.getDate();
+        for (const it of calItems(day).slice(0, 4)) {
+          const e = document.createElement("span"); e.className = "ev" + (it.kind === "ev" ? "" : " " + it.kind); e.textContent = it.text;
+          cell.appendChild(e);
+        }
+        cell.addEventListener("click", () => { calSel = day; renderCal(); });
+        grid.appendChild(cell);
+      }
+      renderDay();
+      renderTodos();
+    }
+    function renderDay() {
+      const box = document.getElementById("calday");
+      box.innerHTML = "";
+      if (!calSel) { box.innerHTML = '<span class="hint2">日付を押すと、その日の予定が出て、予定を追加できます。</span>'; return; }
+      const head = document.createElement("b"); head.textContent = calSel.replace(/-/g, "/") + " の予定"; box.appendChild(head);
+      const items = calItems(calSel);
+      if (!items.length) { const p = document.createElement("div"); p.className = "hint2"; p.textContent = "予定はありません"; box.appendChild(p); }
+      for (const it of items) {
+        const row = document.createElement("div"); row.className = "it";
+        const sp = document.createElement("span"); sp.textContent = it.text + (it.ev && it.ev.location ? "（" + it.ev.location + "）" : "");
+        row.appendChild(sp);
+        if (it.ev) {
+          const del = document.createElement("button"); del.type = "button"; del.textContent = "🗑"; del.title = "Google カレンダーから消す";
+          del.addEventListener("click", async () => {
+            if (!confirm("「" + it.ev.title + "」を Google カレンダーから消しますか？")) return;
+            try { await api("DELETE", "/api/schedule/events/" + encodeURIComponent(it.ev.id)); await loadCal(calMonth); } catch (err) { alert(err.message); }
+          });
+          row.appendChild(del);
+        }
+        box.appendChild(row);
+      }
+      if (calData.google.ready) {
+        const f = document.createElement("div"); f.id = "calform";
+        f.innerHTML = '<input type="text" maxlength="200" placeholder="予定の名前"><input type="time" title="始まり（空なら終日）">'
+          + '<input type="time" title="終わり（空なら1時間）"><input type="text" maxlength="200" placeholder="場所（任意）" style="max-width:140px"><button type="button">追加</button>';
+        const [title, t1, t2, place] = f.querySelectorAll("input");
+        f.querySelector("button").addEventListener("click", async () => {
+          if (!title.value.trim()) { title.focus(); return; }
+          try {
+            await api("POST", "/api/schedule/events", {
+              title: title.value, start: calSel + (t1.value ? " " + t1.value : ""),
+              end: t1.value && t2.value ? calSel + " " + t2.value : "", location: place.value });
+            await loadCal(calMonth);
+          } catch (err) { alert(err.message); }
+        });
+        box.appendChild(f);
+      }
+    }
+    function renderTodos() {
+      const ul = document.getElementById("tdlist");
+      ul.innerHTML = "";
+      const today = todayStr();
+      if (!calData.todos.length) { const li = document.createElement("li"); li.className = "hint2"; li.textContent = "TODO はありません"; ul.appendChild(li); }
+      for (const t of calData.todos) {
+        const li = document.createElement("li"); if (t.done) li.className = "done";
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = t.done; cb.title = "終わった";
+        cb.addEventListener("change", () => todoApi("PUT", "/api/todos/" + t.id, { done: cb.checked }));
+        const sp = document.createElement("span"); sp.textContent = t.title;
+        const due = document.createElement("span"); due.className = "dueb" + (!t.done && t.due && t.due < today ? " over" : "");
+        due.textContent = t.due ? t.due.slice(5).replace("-", "/") : "";
+        const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.title = "消す";
+        del.addEventListener("click", () => todoApi("DELETE", "/api/todos/" + t.id));
+        li.append(cb, sp, due, del);
+        ul.appendChild(li);
+      }
+    }
+    async function todoApi(method, url, body) {
+      try { calData.todos = (await api(method, url, body)).todos; renderCal(); } catch (err) { alert(err.message); }
+    }
+    async function loadCal(month) {
+      calData = await api("GET", "/api/schedule" + (month ? "?month=" + month : ""));
+      calMonth = calData.month;
+      renderCal();
+    }
+    function shiftCalMonth(n) {
+      const [y, m] = calMonth.split("-").map(Number);
+      const d = new Date(y, m - 1 + n, 1);
+      loadCal(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")).catch((e) => alert(e.message));
+    }
+    document.getElementById("calbtn").addEventListener("click", async () => {
+      try { calSel = todayStr(); await loadCal(""); caldlg.showModal(); } catch (err) { alert(err.message); }
+    });
+    document.getElementById("calprev").addEventListener("click", () => shiftCalMonth(-1));
+    document.getElementById("calnext").addEventListener("click", () => shiftCalMonth(1));
+    document.getElementById("calclose").addEventListener("click", () => caldlg.close());
+    document.getElementById("tdadd").addEventListener("click", async () => {
+      const ti = document.getElementById("tdtitle");
+      if (!ti.value.trim()) { ti.focus(); return; }
+      await todoApi("POST", "/api/todos", { title: ti.value, due: document.getElementById("tddue").value });
+      ti.value = ""; document.getElementById("tddue").value = "";
+    });
+    document.getElementById("tdtitle").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); document.getElementById("tdadd").click(); }
     });
 
     // ---- AIデジタル部 ----
