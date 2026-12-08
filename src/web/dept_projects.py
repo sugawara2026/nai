@@ -208,11 +208,22 @@ def set_artifact(project_id, path, meta):
     )
 
 
-def add_cost_atomic(project_id, micro_usd):
-    """料金を足して、上限の8割・上限到達を確かめる。知らせる文を返す（なければ空）"""
+# 料金の内訳を記録する項目の名前（段階ごと。会議は別に数える）
+COST_PARTS = {"受付": "cs_intake", "要件定義": "cs_req", "設計": "cs_design", "実装": "cs_impl", "テスト": "cs_test",
+              "レビュー": "cs_review", "完成": "cs_finish", "会議": "cs_meeting", "修正": "cs_fix"}
+
+
+def add_cost_atomic(project_id, micro_usd, part=""):
+    """料金を足して（part があれば内訳にも）、上限の8割・上限到達を確かめる。知らせる文を返す（なければ空）"""
+    expr, values = "ADD cost_micro_usd :c", {":c": int(micro_usd)}
+    names = {}
+    if part in COST_PARTS:
+        expr += ", #p :c"
+        names["#p"] = COST_PARTS[part]
+    kwargs = {"ExpressionAttributeNames": names} if names else {}
     res = _table().update_item(
-        Key={"project_id": project_id}, UpdateExpression="ADD cost_micro_usd :c",
-        ExpressionAttributeValues={":c": int(micro_usd)}, ReturnValues="ALL_NEW")
+        Key={"project_id": project_id}, UpdateExpression=expr,
+        ExpressionAttributeValues=values, ReturnValues="ALL_NEW", **kwargs)
     item = res["Attributes"]
     used, budget = cost_jpy(item), int(item["budget_jpy"])
     if used >= budget and item["status"] in ("進行中", "承認待ち"):
@@ -297,6 +308,8 @@ def public(item, with_history=False):
         "stage_index": STAGES.index(stage) if stage in STAGES else 0,
         "status": item.get("status", "進行中"),
         "cost_jpy": round(cost_jpy(item), 1),
+        "cost_parts": [{"part": k, "jpy": round(config.micro_usd_to_jpy(int(item.get(v, 0))), 1)}
+                       for k, v in COST_PARTS.items() if int(item.get(v, 0))],
         "approvals": dict(item.get("approvals", {})),
         "rework": {k: int(v) for k, v in item.get("rework", {}).items()},
         "owner_id": item.get("working_member") or STAGE_OWNERS.get(stage, "m01"),

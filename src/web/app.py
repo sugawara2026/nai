@@ -774,7 +774,7 @@ def dept_projects_create():
         cost = config.cost_micro_usd(model, usage.get("inputTokens", 0), usage.get("outputTokens", 0))
         store.add_monthly_usage(cost)
         dept_projects.append_history(item["project_id"], leader["id"], leader["name"], text or "受け付けました。")
-        dept_projects.add_cost_atomic(item["project_id"], cost)
+        dept_projects.add_cost_atomic(item["project_id"], cost, "受付")
     except (BotoCoreError, ClientError, StopIteration) as e:
         app.logger.warning("Leader ack failed: %s", e)
     try:

@@ -11,6 +11,7 @@
 import io
 import json
 import os
+import re
 import zipfile
 from datetime import datetime, timedelta, timezone
 
@@ -184,9 +185,9 @@ def fix_from_tests(project_id):
                     "プロパティの名前・値の形・必須の項目を、AWS の CloudFormation / SAM の仕様どおりにすること。\n"
                     + deploy.get("log", ""))
     else:
-        paths = [p for p in sorted(item.get("artifacts") or {})
-                 if not p.startswith(("drafts/", "docs/")) and p != "README.md"]
-        feedback = "CodeBuild でテストを動かしたら、次のように失敗しました。テストかコードの誤りを直してください。\n" + deploy.get("log", "")
+        paths = files_in_log(item, deploy.get("log", ""))
+        feedback = ("CodeBuild でテストを動かしたら、次のように失敗しました。テストかコードの誤りを直してください。"
+                    "コードが正しくテストが間違っているなら、テストのほうを直してください。\n" + deploy.get("log", ""))
     was = deploy["state"]
     rw["実装"] = int(rw.get("実装", 0)) + 1
     deploy["state"] = ""
@@ -195,6 +196,23 @@ def fix_from_tests(project_id):
                       else "デプロイが通るように、template.yaml を直してください。")
     start_implementation(project_id, paths, "fix", feedback[-4000:])
     kick(project_id)
+
+
+def files_in_log(item, log):
+    """エラーのログに名前が出てくるファイルだけを選ぶ（関係ないファイルまで直して料金がかさまないように）"""
+    candidates = [p for p in sorted(item.get("artifacts") or {})
+                  if not p.startswith(("drafts/", "docs/")) and p != "README.md"]
+    found = [p for p in candidates if p in log]
+    for p in candidates:  # 「app.py」のように、ファイル名だけで出てくることもある
+        name = p.rsplit("/", 1)[-1]
+        if p not in found and re.search(r"(?<![\w./-])" + re.escape(name) + r"\b", log):
+            found.append(p)
+    if not found:
+        found = [p for p in ("tests/test_app.py", "backend/app.py") if p in candidates]
+    # テストが落ちたときは、本体のほうに誤りがあることもある（直す所がなければ「OK」と返すので、料金は小さい）
+    if any(p.startswith("tests/") for p in found) and "backend/app.py" in candidates and "backend/app.py" not in found:
+        found.append("backend/app.py")
+    return found
 
 
 def public(item):

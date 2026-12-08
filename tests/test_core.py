@@ -287,3 +287,26 @@ def test_build_script_writes_missing_requirements(tmp_path, monkeypatch):
     assert mod.ensure_requirements() == ["PyJWT", "bcrypt"]
     assert (backend / "requirements.txt").read_text().split() == ["PyJWT", "bcrypt"]
     assert mod.ensure_requirements() == []  # もうあるときは何もしない
+
+
+# ---- 料金を下げる工夫 ----
+
+def test_finished_code_keeps_draft_when_ok():
+    import dept_work as dw
+    assert dw.finished_code("OK", "draft\n") == "draft\n"
+    assert dw.finished_code("問題ありません", "draft\n") == "draft\n"
+    assert dw.finished_code("直しました\n```python\nfixed()\n```", "draft\n") == "fixed()\n"
+
+
+def test_fix_only_files_in_log():
+    import dept_deploy as dd
+    item = {"artifacts": {p: {} for p in ["backend/app.py", "backend/static/index.html", "template.yaml",
+                                           "tests/test_app.py", "README.md", "drafts/backend/app.py"]}}
+    assert dd.files_in_log(item, "template.yaml: Unknown property") == ["template.yaml"]
+    assert dd.files_in_log(item, "FAILED test_app.py::test_x") == ["tests/test_app.py", "backend/app.py"]
+
+
+def test_meetings_use_cheap_model():
+    import dept_talk as dt
+    assert dt._talk_model({"model_id": "jp.anthropic.claude-sonnet-4-6"}) == dt.CHEAP_MODEL
+    assert dt._talk_model({"model_id": "qwen.qwen3-coder-480b-a35b-v1:0"}).startswith("qwen.")

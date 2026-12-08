@@ -1568,6 +1568,7 @@
         ["使う人", pj.users],
         ["今の担当", (owner ? owner.name + "（" + owner.role + "）" : "-")],
         ["使った金額", "約" + yen(pj.cost_jpy) + "円 / 上限 " + pj.budget_jpy.toLocaleString("ja-JP") + "円"],
+        ["料金の内訳", (pj.cost_parts || []).map((c) => c.part + " 約" + yen(c.jpy) + "円").join("　") || "まだなし"],
         ["期限", pj.deadline || "なし"],
         ["参考ファイル", (pj.files || []).map((f) => f.name).join("、") || "なし"],
         ["部長の承認", Object.entries(pj.approvals).map(([k, v]) => k + "：" + (v ? "済（" + v.slice(0, 10) + "）" : "まだ")).join("　")],

@@ -190,6 +190,11 @@ def public_talk(item, full=False):
     return out
 
 
+def _talk_model(m):
+    """会議と雑談は安く：Qwen 担当は Qwen のまま、ほかは Haiku で話す（性格は指示文で出す）"""
+    return m["model_id"] if m["model_id"].startswith("qwen.") else CHEAP_MODEL
+
+
 # ---- 会議 ----
 
 def run_meeting(kind, project, material):
@@ -213,12 +218,12 @@ def run_meeting(kind, project, material):
                    "前の人と同じことは繰り返さず、具体的に。")
         prompt = (f"# 会議：{name}\n# 案件\n{project}\n\n# 資料\n{material[:5000]}\n\n"
                   f"# ここまでの発言\n{_transcript_text(lines) or '（まだなし）'}\n\n# あなたへのお願い\n{ask}")
-        text, cost = _say(m["model_id"], _persona(m), prompt, max_tokens=350)
+        text, cost = _say(_talk_model(m), _persona(m), prompt, max_tokens=350)
         total += cost
         lines.append({"member_id": mid, "name": m["name"], "text": re.sub(r"^[^：\n]{1,12}：", "", text).strip()})
     if ids[-1] != "m01":
         m = members["m01"]
-        text, cost = _say(m["model_id"], _persona(m),
+        text, cost = _say(_talk_model(m), _persona(m),
                           f"# ここまでの発言\n{_transcript_text(lines)}\n\n司会として、出た意見をまとめて会議を締めてください（3〜4文）。",
                           max_tokens=300)
         total += cost
@@ -287,8 +292,7 @@ def run_chat(recent_projects=None):
                    "「今日の学び：」で始まる1文を最後に入れてください。")
         else:
             ask = "前の人に返事をして、話を少し広げてください（2〜3文）。具体的な例やコツを1つ入れる。"
-        # 雑談は安く：Qwen 担当は Qwen のまま、ほかは Haiku で話す
-        model_id = m["model_id"] if m["model_id"].startswith("qwen.") else CHEAP_MODEL
+        model_id = _talk_model(m)
         prompt = (f"# 雑談の話題：{topic}\n{background}\n# 一緒にいる人："
                   + "、".join(f"{p['name']}（{p['role']}）" for p in people if p["id"] != m["id"])
                   + f"\n\n# ここまでの会話\n{_transcript_text(lines) or '（まだなし）'}\n\n# あなたへのお願い\n{ask}")

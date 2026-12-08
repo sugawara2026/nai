@@ -155,8 +155,8 @@ def _notify(project_id, subject, text):
         pass
 
 
-def ask(item, member, prompt, max_tokens=4000, images=None):
-    """部員（のモデル）に作業を頼む。料金は案件と今月の使用料に足す。(文章, 止まったか) を返す"""
+def ask(item, member, prompt, max_tokens=4000, images=None, part=""):
+    """部員（のモデル）に作業を頼む。料金は案件と今月の使用料（part があれば内訳）に足す。(文章, 止まったか) を返す"""
     model = config.find_model(member["model_id"]) or config.find_model(config.DEFAULT_MODEL_ID)
     system = (
         f"あなたは AIデジタル部の {member['name']}（担当：{member['role']}）です。性格：{member['personality']}\n"
@@ -179,7 +179,7 @@ def ask(item, member, prompt, max_tokens=4000, images=None):
     usage = res.get("usage", {})
     cost = config.cost_micro_usd(model, usage.get("inputTokens", 0), usage.get("outputTokens", 0))
     store.add_monthly_usage(cost)
-    msg = dp.add_cost_atomic(item["project_id"], cost)
+    msg = dp.add_cost_atomic(item["project_id"], cost, part or item.get("stage", ""))
     stopped = bool(msg) and "止めました" in msg
     if msg:
         _notify(item["project_id"], "budget", msg)
@@ -389,7 +389,7 @@ def _meeting(item, kind, material):
     fuzuki = _member("m10")
     _working(item, fuzuki, ("キックオフ会議" if kind == "kickoff" else "振り返り会議") + "をしています")
     cost, n_lessons = dept_talk.meeting_for_project(item, kind, material)
-    msg = dp.add_cost_atomic(item["project_id"], cost)
+    msg = dp.add_cost_atomic(item["project_id"], cost, "会議")
     note = "（「会議・雑談」タブで読めます）"
     if kind == "kickoff":
         dp.append_history(item["project_id"], fuzuki["id"], fuzuki["name"], "キックオフ会議の議事録、置いておきますね。" + note)
@@ -418,26 +418,25 @@ def do_implementation_unit(item):
         return
     path = queue[0]
     plan = {f["path"]: f for f in item.get("plan", [])}
-    f = plan.get(path, {"path": path, "owner": "back", "purpose": ""})
-    req = read_artifact(item["project_id"], "docs/requirements.md")
-    design = read_artifact(item["project_id"], "docs/design.md")
-    done = code_bundle(item, limit=30_000)
-    kickoff = dept_talk.project_minutes(item["project_id"], "kickoff")
-    base = (f"# 要件定義書\n{req}\n\n# 設計書\n{design}\n\n# 部長からのコメント・指示\n{boss_notes(item)}\n\n"
-            + (f"# キックオフ会議の議事録\n{kickoff}\n\n" if kickoff else "")
-            + f"# ここまでにできているファイル\n{done or '（まだなし）'}\n\n")
+    f = plan.get(path, {"path": path, "owner": "infra" if path.endswith((".yaml", ".yml")) else "back", "purpose": ""})
+    fixing = item.get("impl_mode") == "fix"
+    base = impl_context(item, path, f["owner"], item.get("review_feedback", "") if fixing else "")
+    part = "修正" if fixing else "実装"
     stopped = False
-    if item.get("impl_mode") == "fix":
-        # レビューの差し戻し：白石が直接直す
+    if fixing:
+        # 差し戻し・テストやデプロイの失敗：白石が、指摘されたファイルだけを直す
         rin = _member("m06")
-        _working(item, rin, f"{path} を直しています（差し戻し）")
+        _working(item, rin, f"{path} を直しています")
         current = read_artifact(item["project_id"], path) if path in (item.get("artifacts") or {}) else ""
-        prompt = (base + f"# レビューで指摘された問題\n{item.get('review_feedback', '')}\n\n"
+        prompt = (base + f"# 指摘された問題\n{item.get('review_feedback', '')}\n\n"
                   f"# 直すファイル：{path}\n```\n{current}\n```\n\n"
-                  "指摘を直した、このファイルの完全な中身を1つのコードブロックで書いてください。" + REPORT_RULE)
-        text, stopped = ask(item, rin, prompt, max_tokens=8000)
+                  "このファイルに直す所がなければ、1行目に「OK」とだけ書いてください。"
+                  "直す所があれば、直したこのファイルの完全な中身を1つのコードブロックで書いてください。" + REPORT_RULE)
+        text, stopped = ask(item, rin, prompt, max_tokens=8000, part=part)
         body, report = split_report(text)
-        save_artifact(item, path, code_block(body), "実装", rin["id"])
+        fixed = finished_code(body, current)
+        if fixed != current:
+            save_artifact(item, path, fixed, "実装", rin["id"])
         if report:
             dp.append_history(item["project_id"], rin["id"], rin["name"], f"{path}：{report}")
     elif f["owner"] == "infra":
@@ -446,18 +445,18 @@ def do_implementation_unit(item):
         prompt = (base + f"# 書くファイル：{path}（{f['purpose']}）\n"
                   "AWS SAM のテンプレートを、権限は最小限・料金は安く書いてください。"
                   "このファイルの完全な中身を1つのコードブロックで書いてください。" + REPORT_RULE)
-        text, stopped = ask(item, mamoru, prompt, max_tokens=6000)
+        text, stopped = ask(item, mamoru, prompt, max_tokens=6000, part=part)
         body, report = split_report(text)
         save_artifact(item, path, code_block(body), "実装", mamoru["id"])
         if report:
             dp.append_history(item["project_id"], mamoru["id"], mamoru["name"], f"{path}：{report}")
     else:
-        # 下書き（Qwen）→ 仕上げ（Claude）
+        # 下書き（Qwen）→ 点検（Claude）。直す所があるときだけ、白石が書き直す
         drafter = _member("m04" if f["owner"] == "front" else "m05")
         _working(item, drafter, f"{path} の下書きを書いています")
         prompt = (base + f"# 書くファイル：{path}（{f['purpose']}）\n"
                   "このファイルの完全な中身を1つのコードブロックで書いてください。説明は短く。" + REPORT_RULE)
-        text, stopped = ask(item, drafter, prompt, max_tokens=8000)
+        text, stopped = ask(item, drafter, prompt, max_tokens=8000, part=part)
         body, report = split_report(text)
         draft = code_block(body)
         save_artifact(item, "drafts/" + path, draft, "実装", drafter["id"])
@@ -465,18 +464,63 @@ def do_implementation_unit(item):
             dp.append_history(item["project_id"], drafter["id"], drafter["name"], f"{path}：{report}")
         if not stopped:
             rin = _member("m06")
-            _working(item, rin, f"{path} を仕上げています")
-            prompt = (base + f"# 仕上げるファイル：{path}（{f['purpose']}）\n"
+            _working(item, rin, f"{path} を点検しています")
+            prompt = (base + f"# 点検するファイル：{path}（{f['purpose']}）\n"
                       f"# {drafter['name']}さんの下書き\n```\n{draft}\n```\n\n"
-                      "下書きの誤り・抜け・危ない書き方・読みにくさを直し、完成版の完全な中身を1つのコードブロックで書いてください。"
+                      "下書きを点検してください。動かない誤り・抜け・危ない書き方がなければ、1行目に「OK」とだけ書いてください"
+                      "（細かい好みの違いでは直さない）。直す所があるときだけ、完成版の完全な中身を1つのコードブロックで書いてください。"
                       + REPORT_RULE)
-            text, stopped = ask(item, rin, prompt, max_tokens=8000)
+            text, stopped = ask(item, rin, prompt, max_tokens=8000, part=part)
             body, report = split_report(text)
-            save_artifact(item, path, code_block(body), "実装", rin["id"])
-            if report:
-                dp.append_history(item["project_id"], rin["id"], rin["name"], f"{path}：{report}")
+            final = finished_code(body, draft)
+            save_artifact(item, path, final, "実装", rin["id"] if final != draft else drafter["id"])
+            note = report or ("下書きのままで大丈夫でした。" if final == draft else "直しておきました。")
+            dp.append_history(item["project_id"], rin["id"], rin["name"],
+                              f"{path}：{note}" + ("（下書きをそのまま採用）" if final == draft else ""))
     if not stopped:
         dp.update_fields(item["project_id"], {"impl_queue": queue[1:]})
+
+
+def finished_code(body, fallback):
+    """点検の答えから、完成版のコードを取り出す。「OK」やコードブロックなしなら、元のままにする"""
+    if re.search(r"```[^\n`]*\n.*?```", body, re.S):
+        return code_block(body)
+    return fallback
+
+
+# ファイルの種類ごとに、一緒に読ませる関係のファイル（料金を下げるため、全部は読ませない）
+RELATED = {"front": ["backend/app.py"], "back": ["template.yaml"], "infra": ["backend/app.py"]}
+RELATED_LIMIT = 12_000
+
+
+def impl_context(item, path, owner, feedback=""):
+    """実装の部員に渡す資料：設計書・要件の要点・ファイルの一覧・関係するファイルだけ"""
+    pid = item["project_id"]
+    arts = item.get("artifacts") or {}
+    req = read_artifact(pid, "docs/requirements.md")
+    design = read_artifact(pid, "docs/design.md")
+    kickoff = dept_talk.project_minutes(pid, "kickoff")
+    files_list = "\n".join(f"- {f['path']}（{f.get('purpose', '')}）" + ("　※できている" if f["path"] in arts else "")
+                           for f in item.get("plan", []))
+    related = [p for p in RELATED.get(owner, []) if p != path]
+    if path.startswith("tests/"):
+        related = ["backend/app.py"]
+    related += [p for p in sorted(arts) if p != path and p not in related and not p.startswith(("drafts/", "docs/"))
+                and p in feedback]  # 指摘の中に名前が出てくるファイル
+    parts, total = [], 0
+    for p in related:
+        if p not in arts:
+            continue
+        body = read_artifact(pid, p)
+        if total + len(body) > RELATED_LIMIT:
+            parts.append(f"=== {p} ===（長いため省略）")
+            continue
+        parts.append(f"=== {p} ===\n{body}")
+        total += len(body)
+    return (f"# 要件定義書（要点）\n{req[:3000]}\n\n# 設計書\n{design}\n\n# 部長からのコメント・指示\n{boss_notes(item)}\n\n"
+            + (f"# キックオフ会議の議事録（要点）\n{kickoff[:2000]}\n\n" if kickoff else "")
+            + f"# 作るファイルの一覧\n{files_list}\n\n"
+            + (f"# 関係するファイル\n" + "\n\n".join(parts) + "\n\n" if parts else ""))
 
 
 def do_test(item):
