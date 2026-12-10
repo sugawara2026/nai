@@ -219,7 +219,9 @@ def aws_error_message(e, what):
         code = e.response.get("Error", {}).get("Code", "")
         detail = e.response.get("Error", {}).get("Message", "")
         app.logger.warning("%s error %s: %s", what, code, detail)
-        if what == "Bedrock":
+        if what == "Bedrock" and code == "AccessDeniedException" and "not available for this account" in detail:
+            message = "このモデルは、このアカウントではまだ使えません（AWS 側で使えるようになるのを待っています）。ほかのモデルを選んでください。"
+        elif what == "Bedrock":
             message = ERROR_MESSAGES.get(code, "Bedrock でエラーが起きました。")
         else:
             message = f"{what} でエラーが起きました。"

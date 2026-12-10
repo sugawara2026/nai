@@ -16,6 +16,7 @@ CANDIDATES = [
     # Anthropic（Claude）
     "jp.anthropic.claude-sonnet-4-6",
     "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "jp.anthropic.claude-opus-5-5",
     "global.anthropic.claude-sonnet-5-5",
     "jp.anthropic.claude-haiku-5-5",
     # Amazon（Nova）
