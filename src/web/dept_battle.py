@@ -19,7 +19,7 @@ JST = timezone(timedelta(hours=9))
 SETTINGS_TABLE = os.environ.get("NAI_SETTINGS_TABLE", "nai-settings")
 RECORDS_KEY = "dept_battles"
 MAX_RECORDS = 300
-DEFAULT_MODELS = ["jp.anthropic.claude-haiku-5-5", "global.anthropic.claude-sonnet-5-5"]  # v16：安い Haiku と賢い Sonnet の対決
+DEFAULT_MODELS = ["qwen.qwen3-coder-480b-a35b-v1:0", "jp.anthropic.claude-sonnet-4-6"]
 
 _db = None
 

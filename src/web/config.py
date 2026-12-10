@@ -221,13 +221,11 @@ MODELS = [
     },
 ]
 
-# 新しい会話で最初に選ばれているモデル（v16：Sonnet 4.6 より安くて賢い Sonnet 5.5 に）
-DEFAULT_MODEL_ID = "global.anthropic.claude-sonnet-5-5"
+# 新しい会話で最初に選ばれているモデル
+DEFAULT_MODEL_ID = "jp.anthropic.claude-sonnet-4-6"
 
 # 自動振り分け（おまかせ）で、エージェントを選ぶリーダー役のモデル（速くて安いもの）
-# 毎朝のお知らせ・家計簿の相談・通訳・部の会議と雑談も、このモデルを使う
-# （v16：Haiku 4.5 → Haiku 5.5。料金が約10分の1）
-ROUTER_MODEL_ID = "jp.anthropic.claude-haiku-5-5"
+ROUTER_MODEL_ID = "jp.anthropic.claude-haiku-4-5-20251001-v1:0"
 
 # 円に直すときのレート（1ドル＝何円）。ときどき手で更新する
 USD_JPY = 155

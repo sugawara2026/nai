@@ -3,7 +3,7 @@
 裏で動く Lambda（nai-dept-worker）が、案件を1段階ずつ進める。
 - 1回の起動で、時間（Lambda の上限 15分）に余裕がある間だけ作業し、続きがあれば自分をもう一度起動する
 - 要件定義・設計が終わったら「承認待ち」で止まり、部長の承認を待つ（メールで知らせる）
-- 実装は1ファイルずつ：日向・鉄（Haiku 5.5）が下書き → 白石（Claude）が仕上げ。インフラ（template.yaml）は大地が書く
+- 実装は1ファイルずつ：日向・鉄（Qwen）が下書き → 白石（Claude）が仕上げ。インフラ（template.yaml）は大地が書く
 - レビューで問題があれば実装に差し戻す（2回まで）。超えたら止めて部長に相談する
 - 成果物は S3 の dept/<案件ID>/<ファイル名> に置く
 - D4：実装の前にキックオフ会議、完成の前に振り返り会議を開く（dept_talk.py）。
@@ -458,7 +458,7 @@ def do_implementation_unit(item):
         if report:
             dp.append_history(item["project_id"], mamoru["id"], mamoru["name"], f"{path}：{report}")
     else:
-        # 下書き（Haiku）→ 点検（Sonnet）。直す所があるときだけ、白石が書き直す
+        # 下書き（Qwen）→ 点検（Claude）。直す所があるときだけ、白石が書き直す
         drafter = _member("m04" if f["owner"] == "front" else "m05")
         _working(item, drafter, f"{path} の下書きを書いています")
         prompt = (base + f"# 書くファイル：{path}（{f['purpose']}）\n"
