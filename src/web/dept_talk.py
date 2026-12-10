@@ -191,7 +191,7 @@ def public_talk(item, full=False):
 
 
 def _talk_model(m):
-    """会議と雑談は安く：Qwen 担当は Qwen のまま、ほかは Haiku で話す（性格は指示文で出す）"""
+    """会議と雑談は安く：Qwen 担当は Qwen のまま、ほかは Haiku 5.5 で話す（性格は指示文で出す）"""
     return m["model_id"] if m["model_id"].startswith("qwen.") else CHEAP_MODEL
 
 

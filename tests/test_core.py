@@ -415,3 +415,21 @@ def test_interpret_translate_with_fake_bedrock():
         interpret.translate(FakeBedrock(), "   ")
     with pytest.raises(ValueError):
         interpret.translate(FakeBedrock(), "あ" * 2001)
+
+
+# ---- モデルの見直し（v16） ----
+
+def test_dept_upgrade_models_keeps_custom_choice():
+    import copy
+    import dept
+    members = copy.deepcopy(dept.DEFAULT_MEMBERS)
+    for m in members:
+        m["model_id"] = dept.OLD_DEFAULTS[m["id"]]
+    members[0]["model_id"] = "jp.anthropic.claude-opus-5-5"  # 部長が変えた部員はそのまま
+    assert dept.upgrade_models(members) == len(members) - 1
+    assert members[0]["model_id"] == "jp.anthropic.claude-opus-5-5"
+    assert {m["model_id"] for m in members[1:]} <= {dept.SONNET, dept.HAIKU}
+    assert dept.upgrade_models(members) == 0  # 2回目は何もしない
+    for m in dept.DEFAULT_MEMBERS:
+        assert config.find_model(m["model_id"]), m["id"]
+    assert config.find_model(config.ROUTER_MODEL_ID) and config.find_model(config.DEFAULT_MODEL_ID)

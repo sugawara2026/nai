@@ -17,10 +17,20 @@ SETTINGS_TABLE = os.environ.get("NAI_SETTINGS_TABLE", "nai-settings")
 SETTINGS_KEY = "dept_members"
 AGENT_PREFIX = "🏢 "
 
-SONNET = "jp.anthropic.claude-sonnet-4-6"
-HAIKU = "jp.anthropic.claude-haiku-4-5-20251001-v1:0"
-QWEN_BIG = "qwen.qwen3-coder-480b-a35b-v1:0"
-QWEN_SMALL = "qwen.qwen3-coder-30b-a3b-v1:0"
+# v16 でモデルを見直した：考える役は Sonnet 5.5、手を動かす役は Haiku 5.5（どちらも前より安くて賢い）
+SONNET = "global.anthropic.claude-sonnet-5-5"
+HAIKU = "jp.anthropic.claude-haiku-5-5"
+
+# 前の版の最初のモデル → 新しいモデル。保存済みの名簿で、部長が変えていない部員だけ入れ替える
+OLD_SONNET = "jp.anthropic.claude-sonnet-4-6"
+OLD_HAIKU = "jp.anthropic.claude-haiku-4-5-20251001-v1:0"
+OLD_QWEN_BIG = "qwen.qwen3-coder-480b-a35b-v1:0"
+OLD_QWEN_SMALL = "qwen.qwen3-coder-30b-a3b-v1:0"
+OLD_DEFAULTS = {
+    "m01": OLD_SONNET, "m02": OLD_SONNET, "m03": OLD_SONNET, "m04": OLD_QWEN_BIG, "m05": OLD_QWEN_BIG,
+    "m06": OLD_SONNET, "m07": OLD_SONNET, "m08": OLD_QWEN_SMALL, "m09": OLD_SONNET, "m10": OLD_HAIKU,
+    "m11": OLD_HAIKU,
+}
 
 # 最初の名簿。look はアイコンの絵柄（髪型・髪の色・肌・小物・背景・役割の記号）
 DEFAULT_MEMBERS = [
@@ -36,11 +46,11 @@ DEFAULT_MEMBERS = [
      "personality": "理論派。画面とデータと AWS の構成を、図と表で整理したがる。",
      "catchphrase": "構造で考えましょう", "tools": ["calc"],
      "look": {"hair": "side", "hair_color": "#1f2937", "skin": "#efc79f", "item": "glasses", "bg": "#e0e7ff", "badge": "📐"}},
-    {"id": "m04", "name": "日向 ハル", "kana": "ひなた はる", "role": "画面の下書き", "model_id": QWEN_BIG,
+    {"id": "m04", "name": "日向 ハル", "kana": "ひなた はる", "role": "画面の下書き", "model_id": HAIKU,
      "personality": "元気で手が速い。見た目にこだわる。まず動くものを作ってから直すタイプ。",
      "catchphrase": "とりあえず作ってみた！", "tools": [],
      "look": {"hair": "bob", "hair_color": "#f59e0b", "skin": "#f8d9bd", "item": "headphones", "bg": "#fef3c7", "badge": "🎨"}},
-    {"id": "m05", "name": "鉄 剛", "kana": "くろがね ごう", "role": "裏側の下書き", "model_id": QWEN_BIG,
+    {"id": "m05", "name": "鉄 剛", "kana": "くろがね ごう", "role": "裏側の下書き", "model_id": HAIKU,
      "personality": "無口な職人。言葉は少ないが、API とデータベースのコードを黙々と大量に書く。",
      "catchphrase": "……できた", "tools": [],
      "look": {"hair": "buzz", "hair_color": "#111827", "skin": "#d9a77c", "item": "towel", "bg": "#e5e7eb", "badge": "🔧"}},
@@ -52,7 +62,7 @@ DEFAULT_MEMBERS = [
      "personality": "慎重でコストにうるさい。AWS の構成と料金、壊れたときの備えを必ず確かめる。",
      "catchphrase": "それ、月いくらかかります？", "tools": ["calc"],
      "look": {"hair": "short", "hair_color": "#3f2a1d", "skin": "#c98f65", "item": "helmet", "bg": "#dcfce7", "badge": "☁️"}},
-    {"id": "m08", "name": "桃井 ココ", "kana": "ももい ここ", "role": "テスト", "model_id": QWEN_SMALL,
+    {"id": "m08", "name": "桃井 ココ", "kana": "ももい ここ", "role": "テスト", "model_id": HAIKU,
      "personality": "疑り深く、バグ探しが大好き。わざと変な入力をして壊そうとする。",
      "catchphrase": "壊してみてもいい？", "tools": [],
      "look": {"hair": "twin", "hair_color": "#f472b6", "skin": "#fae0c8", "item": "none", "bg": "#ffe4e6", "badge": "🐞"}},
@@ -109,7 +119,32 @@ def _merge_defaults(saved):
 
 def get_members():
     item = _table().get_item(Key={"key": SETTINGS_KEY}).get("Item") or {}
-    return _merge_defaults(item.get("members", []))
+    members = _merge_defaults(item.get("members", []))
+    if item.get("members") and upgrade_models(members):
+        _save(members)
+        _update_agents_model(members)
+    return members
+
+
+def upgrade_models(members):
+    """前の版の最初のモデルのままの部員を、新しいモデルに入れ替える。入れ替えた部員の数を返す"""
+    defaults = {d["id"]: d["model_id"] for d in DEFAULT_MEMBERS}
+    changed = 0
+    for m in members:
+        if m["id"] in OLD_DEFAULTS and m.get("model_id") == OLD_DEFAULTS[m["id"]] != defaults[m["id"]]:
+            m["model_id"] = defaults[m["id"]]
+            changed += 1
+    return changed
+
+
+def _update_agents_model(members):
+    """部員のエージェント（チャットで話す相手）のモデルも合わせる"""
+    for m in members:
+        agent = agents.get(m["agent_id"]) if m.get("agent_id") else None
+        if agent and agent.get("model_id") != m["model_id"]:
+            agents.update(m["agent_id"], agent.get("name", AGENT_PREFIX + m["name"]), agent.get("description", ""),
+                          agent.get("instructions", ""), m["model_id"], agent.get("tools", []),
+                          agent.get("skills", []), agent.get("knowledge", []))
 
 
 def _save(members):
