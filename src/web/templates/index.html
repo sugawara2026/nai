@@ -277,6 +277,27 @@
     #dbattles .bar span { display: block; height: 100%; background: #1d4ed8; }
     /* v14：予定と TODO */
     #caldlg { width: min(1100px, 97vw); }
+    /* 通訳（v16） */
+    #itdlg { width: min(720px, 97vw); }
+    #itlog { height: min(42vh, 380px); overflow-y: auto; border: 1px solid #e7e5e4; border-radius: 8px;
+      padding: 8px; background: #fafaf9; display: flex; flex-direction: column; gap: 8px; }
+    #itlog:empty::before { content: "下の 🎤 を押して話すか、文章を入れて「訳す」を押してください。"; color: #a8a29e; font-size: 13px; }
+    .itrow { max-width: 88%; padding: 8px 10px; border-radius: 10px; }
+    .itrow.me { align-self: flex-end; background: #dbeafe; }
+    .itrow.them { align-self: flex-start; background: #fff; border: 1px solid #e7e5e4; }
+    .itrow .src { font-size: 12px; color: #78716c; }
+    .itrow .dst { font-size: 20px; line-height: 1.5; margin-top: 2px; }
+    .itrow button { border: none; background: none; cursor: pointer; font-size: 16px; padding: 0 4px; }
+    #itlive { min-height: 22px; font-size: 14px; color: #1d4ed8; margin: 6px 2px; }
+    .itmics { display: flex; gap: 8px; }
+    .itmics button { flex: 1; padding: 14px 8px; font-size: 17px; border-radius: 12px; border: 1px solid #d6d3d1;
+      background: #fff; cursor: pointer; }
+    .itmics #itme { background: #1d4ed8; color: #fff; border: none; }
+    .itmics button.on { background: #fee2e2 !important; color: #b91c1c !important; border: 1px solid #fca5a5;
+      animation: micpulse 1.2s ease-in-out infinite; }
+    .ittext { display: flex; gap: 6px; margin-top: 8px; }
+    .ittext textarea { flex: 1; height: 60px !important; }
+    .ittext button { padding: 0 14px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
     .calwrap { display: grid; grid-template-columns: 1fr 300px; gap: 12px; }
     @media (max-width: 860px) { .calwrap { grid-template-columns: 1fr; } }
     .calgrid { display: grid; grid-template-columns: repeat(7, 1fr); border-left: 1px solid #e7e5e4; border-top: 1px solid #e7e5e4; }
@@ -430,6 +451,7 @@
       <button type="button" id="calbtn" title="予定と TODO">📅</button>
       <button type="button" id="deptbtn" title="AIデジタル部">🏢</button>
       <button type="button" id="hhbtn" title="家計簿">💰</button>
+      <button type="button" id="itbtn" title="バトラーの通訳">🗣</button>
       <button type="button" id="butlerbtn" title="バトラー設定（天気・電車・ニュース・毎朝のお知らせ）">🎩</button>
       {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
       <button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
@@ -571,7 +593,8 @@
       </div>
       <p class="hint2" id="bkeys"></p>
       <div class="dlg-buttons">
-        <button type="button" id="bnow" style="margin-right:auto">今すぐお知らせを作る</button>
+        <button type="button" id="bnow">今すぐお知らせを作る</button>
+        <button type="button" id="bit" style="margin-right:auto">🗣 通訳</button>
         <button type="button" id="bcancel">キャンセル</button>
         <button type="submit" class="primary">保存</button>
       </div>
@@ -674,6 +697,35 @@
       <button type="button" id="pjcancel">中止する</button>
       <button type="button" id="pjedit" style="margin-left:auto">依頼を直す</button>
       <button type="button" class="primary" id="pjclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="itdlg">
+    <div class="hhead">
+      <h2>🗣 通訳</h2>
+      <select id="itpartner" title="相手の言語">
+        <option value="en">英語</option>
+        <option value="zh">中国語</option>
+        <option value="ko">韓国語</option>
+      </select>
+      <label style="margin:0;display:flex;gap:4px;align-items:center;color:#1c1917">
+        <input type="checkbox" id="itspeak" checked> 読み上げる</label>
+      <button type="button" id="itclear" title="表示を消す">🗑</button>
+    </div>
+    <div id="itlog"></div>
+    <div id="itlive"></div>
+    <div class="itmics" id="itmics">
+      <button type="button" id="itme">🎤 わたし（日本語）</button>
+      <button type="button" id="itthem">🎤 相手（英語）</button>
+    </div>
+    <p class="hint2" id="itnomic" hidden>このブラウザでは音声入力が使えません。Chrome・Edge・iPhone の Safari で開くと 🎤 が使えます。</p>
+    <div class="ittext">
+      <textarea id="ittext" maxlength="2000" placeholder="文字で訳すときはここに入力（日本語→相手の言語、それ以外→日本語に自動で訳します）"></textarea>
+      <button type="button" id="itgo">訳す</button>
+    </div>
+    <div class="dlg-buttons">
+      <span class="hint2" id="itcost" style="margin-right:auto"></span>
+      <button type="button" class="primary" id="itclose">閉じる</button>
     </div>
   </dialog>
 
@@ -1407,6 +1459,137 @@
         } catch (err) { rec = null; alert("音声入力を始められませんでした。"); }
       });
       document.getElementById("form").addEventListener("submit", stop);
+    })();
+
+    // ---- 通訳（v16）：話す→訳す→読み上げ。交互の会話と、文字の翻訳にも使える ----
+    (function () {
+      const dlg = document.getElementById("itdlg");
+      const log = document.getElementById("itlog");
+      const live = document.getElementById("itlive");
+      const partnerSel = document.getElementById("itpartner");
+      const speakChk = document.getElementById("itspeak");
+      const meBtn = document.getElementById("itme");
+      const themBtn = document.getElementById("itthem");
+      const costEl = document.getElementById("itcost");
+      const LANG = { ja: ["日本語", "ja-JP"], en: ["英語", "en-US"], zh: ["中国語", "zh-CN"], ko: ["韓国語", "ko-KR"] };
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let rec = null, recWho = "", total = 0;
+
+      try {  // 前回の設定（この端末だけ）
+        const saved = JSON.parse(localStorage.getItem("nai.interpret") || "{}");
+        if (saved.partner && LANG[saved.partner]) partnerSel.value = saved.partner;
+        if (saved.speak === false) speakChk.checked = false;
+      } catch (e) { /* 使えないときは初期値のまま */ }
+      function saveSettings() {
+        try { localStorage.setItem("nai.interpret", JSON.stringify({ partner: partnerSel.value, speak: speakChk.checked })); }
+        catch (e) { /* 保存できなくても動く */ }
+      }
+      function labels() {
+        themBtn.textContent = (rec && recWho === "them") ? "⏹ 止める" : "🎤 相手（" + LANG[partnerSel.value][0] + "）";
+        meBtn.textContent = (rec && recWho === "me") ? "⏹ 止める" : "🎤 わたし（日本語）";
+      }
+      partnerSel.addEventListener("change", () => { saveSettings(); labels(); });
+      speakChk.addEventListener("change", () => { saveSettings(); if (!speakChk.checked) speechSynthesis.cancel(); });
+
+      function speak(text, lang) {
+        if (!speakChk.checked || !window.speechSynthesis || !text) return;
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = lang;
+        const v = speechSynthesis.getVoices().find((x) => x.lang.replace("_", "-").startsWith(lang.slice(0, 2)));
+        if (v) u.voice = v;
+        speechSynthesis.speak(u);
+      }
+      function unlockSpeech() {  // iPhone は、ボタンを押した時に一度話させておかないと、後で読み上げない
+        try { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) { /* 無視 */ }
+      }
+
+      function addRow(who, src, dst, lang) {
+        const row = document.createElement("div");
+        row.className = "itrow " + who;
+        const s = document.createElement("div"); s.className = "src"; s.textContent = src;
+        const d = document.createElement("div"); d.className = "dst"; d.textContent = dst;
+        const b = document.createElement("button"); b.type = "button"; b.title = "もう一度読み上げる"; b.textContent = "🔊";
+        b.addEventListener("click", () => { const keep = speakChk.checked; speakChk.checked = true; speak(dst, lang); speakChk.checked = keep; });
+        d.appendChild(b);
+        row.append(s, d);
+        log.appendChild(row);
+        log.scrollTop = log.scrollHeight;
+        return row;
+      }
+
+      async function translate(who, text, to) {
+        text = text.trim();
+        if (!text) return;
+        live.textContent = "訳しています…";
+        try {
+          const r = await api("POST", "/api/butler/translate", { text, to, partner: partnerSel.value });
+          live.textContent = "";
+          addRow(who, text, r.text, r.speech_lang);
+          speak(r.text, r.speech_lang);
+          total += r.cost_jpy || 0;
+          costEl.textContent = "この通訳の料金：約 " + total.toFixed(2) + " 円";
+        } catch (err) { live.textContent = ""; alert(err.message); }
+      }
+
+      function listen(who) {
+        if (rec) { const same = recWho === who; rec.stop(); if (same) return; }
+        unlockSpeech();
+        speechSynthesis.cancel();  // 読み上げ中の声を拾わないように止める
+        const r = new SR();
+        r.lang = who === "me" ? "ja-JP" : LANG[partnerSel.value][1];
+        r.interimResults = true;
+        r.continuous = false;  // 話し終わると自動で止まり、すぐ訳す
+        let finalText = "";
+        r.onresult = (e) => {
+          let fixed = "", temp = "";
+          for (const x of e.results) (x.isFinal ? (fixed += x[0].transcript) : (temp += x[0].transcript));
+          finalText = fixed || temp;
+          live.textContent = "🎤 " + (fixed + temp);
+        };
+        r.onerror = (e) => {
+          if (e.error === "not-allowed" || e.error === "service-not-allowed")
+            alert("マイクが許可されていません。アドレスバーの左のマークから、マイクを「許可」にしてください。");
+          else if (e.error !== "no-speech" && e.error !== "aborted") alert("音声入力でエラーが起きました（" + e.error + "）。");
+        };
+        r.onend = () => {
+          if (rec === r) { rec = null; recWho = ""; }
+          meBtn.classList.remove("on"); themBtn.classList.remove("on"); labels();
+          live.textContent = "";
+          if (finalText) translate(who, finalText, who === "me" ? partnerSel.value : "ja");
+        };
+        try {
+          r.start();
+          rec = r; recWho = who;
+          (who === "me" ? meBtn : themBtn).classList.add("on");
+          labels();
+          live.textContent = "🎤 どうぞ話してください…";
+        } catch (err) { alert("音声入力を始められませんでした。"); }
+      }
+
+      if (SR) {
+        meBtn.addEventListener("click", () => listen("me"));
+        themBtn.addEventListener("click", () => listen("them"));
+      } else {
+        document.getElementById("itmics").hidden = true;
+        document.getElementById("itnomic").hidden = false;
+      }
+      document.getElementById("itgo").addEventListener("click", async (e) => {
+        const ta = document.getElementById("ittext");
+        unlockSpeech();
+        e.target.disabled = true;
+        await translate("me", ta.value, "auto");
+        e.target.disabled = false;
+        ta.value = "";
+      });
+      document.getElementById("itclear").addEventListener("click", () => { log.innerHTML = ""; });
+      function open() { labels(); dlg.showModal(); }
+      document.getElementById("itbtn").addEventListener("click", open);
+      document.getElementById("bit").addEventListener("click", () => { document.getElementById("bdlg").close(); open(); });
+      function close() { if (rec) rec.stop(); if (window.speechSynthesis) speechSynthesis.cancel(); }
+      document.getElementById("itclose").addEventListener("click", () => dlg.close());
+      dlg.addEventListener("close", close);
+      if (window.speechSynthesis) speechSynthesis.getVoices();  // 声の一覧を先に読み込んでおく
     })();
 
     // ---- 予定（Google カレンダー）と TODO（v14） ----

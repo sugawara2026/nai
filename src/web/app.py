@@ -31,6 +31,7 @@ import files
 import gcal
 import todo
 import household
+import interpret
 import outing
 import projects
 import router
@@ -687,6 +688,25 @@ def butler_briefing():
     except (BotoCoreError, ClientError) as e:
         return aws_error(e, "Bedrock/SNS")
     return jsonify(text=text, emailed=emailed, cost_jpy=jpy(cost))
+
+
+@app.post("/api/butler/translate")
+@login_required
+def butler_translate():
+    """通訳（v16）：文章を訳す。会話の履歴には残さない"""
+    data = request.get_json(silent=True) or {}
+    try:
+        r = interpret.translate(bedrock(), data.get("text"), str(data.get("to") or "auto"),
+                                str(data.get("partner") or "en"))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except (BotoCoreError, ClientError) as e:
+        return aws_error(e, "Bedrock")
+    try:
+        store.add_monthly_usage(r["cost"])
+    except (BotoCoreError, ClientError):
+        pass  # 使用料の記録に失敗しても、訳は返す
+    return jsonify(text=r["text"], to=r["to"], speech_lang=r["speech_lang"], cost_jpy=jpy(r["cost"]))
 
 
 # ---- AIデジタル部（v13） ----

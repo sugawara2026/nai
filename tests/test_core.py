@@ -388,3 +388,30 @@ def test_todo_order_and_brief(monkeypatch):
     assert todo.delete(a["id"]) and not todo.delete("nope")
     with pytest.raises(ValueError):
         todo.add("x", "来週")
+
+
+# ---- 通訳（v16） ----
+
+def test_interpret_decides_direction():
+    import interpret
+    assert interpret.decide_target("こんにちは、元気ですか", "auto", "en") == "en"
+    assert interpret.decide_target("Where is the station?", "auto", "en") == "ja"
+    assert interpret.decide_target("Hello", "ko", "en") == "ko"
+    assert interpret.decide_target("ありがとう", "auto", "ja") == "en"  # 相手が日本語はおかしいので英語にする
+
+
+def test_interpret_translate_with_fake_bedrock():
+    import interpret
+
+    class FakeBedrock:
+        def converse(self, **kw):
+            assert "英語" in kw["system"][0]["text"]
+            return {"output": {"message": {"content": [{"text": " Thank you. "}]}},
+                    "usage": {"inputTokens": 100, "outputTokens": 10}}
+
+    r = interpret.translate(FakeBedrock(), "ありがとう", "auto", "en")
+    assert r["text"] == "Thank you." and r["to"] == "en" and r["speech_lang"] == "en-US" and r["cost"] > 0
+    with pytest.raises(ValueError):
+        interpret.translate(FakeBedrock(), "   ")
+    with pytest.raises(ValueError):
+        interpret.translate(FakeBedrock(), "あ" * 2001)
