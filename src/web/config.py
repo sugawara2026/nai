@@ -22,7 +22,7 @@ REGION = "ap-northeast-1"
 # （jp. で始まるものは国内で処理するぶん、global. より少し高い）
 MODELS = [
     # ---- Anthropic（Claude）：画像も文書（PDF など）もそのまま読める ----
-    # Opus 5.5・Sonnet 5.5 は、このアカウントで使えるようになるまでは、選ぶと「まだ使えません」と出る
+    # Opus 5.5・Sonnet 5.5・Haiku 5.5 は、このアカウントで使えるようになるまでは、選ぶと「まだ使えません」と出る
     {
         "id": "jp.anthropic.claude-opus-5-5",
         "name": "Claude Opus 5.5",
@@ -53,6 +53,16 @@ MODELS = [
         "input_usd": 3.30,
         "output_usd": 16.50,
         "strengths": "文章、プログラム、調べもの、画像",
+    },
+    {
+        "id": "jp.anthropic.claude-haiku-5-5",
+        "name": "Claude Haiku 5.5",
+        "provider": "Anthropic",
+        "intelligence": 4,
+        "speed": 5,
+        "input_usd": 0.11,   # 10万トークンまでの料金（それを超える長い文章は高くなる）
+        "output_usd": 0.55,
+        "strengths": "要約、ちょっとした質問、翻訳、画像（とても安くて速い）",
     },
     {
         "id": "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
