@@ -21,6 +21,8 @@ CANDIDATES = [
     "jp.anthropic.claude-haiku-5-5",
     "jp.anthropic.claude-sonnet-5-5",
     # Claude 5 / 4.8 / 4.7（5.5 より前の世代）
+    "jp.anthropic.claude-opus-4-6-v1",
+    "global.anthropic.claude-opus-4-6-v1",
     "global.anthropic.claude-opus-5",
     "global.anthropic.claude-sonnet-5",
     "jp.anthropic.claude-opus-4-8",

@@ -45,6 +45,16 @@ MODELS = [
         "strengths": "文章、プログラム、調べもの、画像（新しくて安い）",
     },
     {
+        "id": "jp.anthropic.claude-opus-4-6-v1",
+        "name": "Claude Opus 4.6",
+        "provider": "Anthropic",
+        "intelligence": 5,
+        "speed": 3,
+        "input_usd": 5.50,
+        "output_usd": 27.50,
+        "strengths": "難しい仕事、長い文書、プログラム、画像（いま使える中でいちばん賢い）",
+    },
+    {
         "id": "jp.anthropic.claude-sonnet-4-6",
         "name": "Claude Sonnet 4.6",
         "provider": "Anthropic",
