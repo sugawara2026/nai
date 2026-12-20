@@ -19,6 +19,13 @@ CANDIDATES = [
     "jp.anthropic.claude-opus-5-5",
     "global.anthropic.claude-sonnet-5-5",
     "jp.anthropic.claude-haiku-5-5",
+    "jp.anthropic.claude-sonnet-5-5",
+    # Claude 5 / 4.8 / 4.7（5.5 より前の世代）
+    "global.anthropic.claude-opus-5",
+    "global.anthropic.claude-sonnet-5",
+    "jp.anthropic.claude-opus-4-8",
+    "jp.anthropic.claude-opus-4-7",
+    "global.anthropic.claude-opus-4-7",
     # Amazon（Nova）
     "jp.amazon.nova-2-lite-v1:0",
     "apac.amazon.nova-pro-v1:0",
