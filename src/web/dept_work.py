@@ -5,11 +5,13 @@
 - 要件定義・設計が終わったら「承認待ち」で止まり、部長の承認を待つ（メールで知らせる）
 - 実装は白石が1人で、全部のファイルとテストをまとめて書く（分担すると、コードとテストが食い違いやすいため）
 - 書いたら CodeBuild で実際にテストを動かし（dept_deploy.start_check）、通るまで白石が直す（MAX_TEST_FIX 回まで）
-- テストが通ってから氷室がレビューする。問題があれば実装に差し戻す（2回まで）。超えたら止めて部長に相談する
+- テストが通ってから氷室がレビューする。差し戻すのは「動かない・危ない」だけ（2回まで）。超えたら止めて部長に相談する
+  2回目からのレビューは、前の指摘が直ったかと、直した所だけを見る（毎回ゼロから見ると、いつまでも終わらないため）
 - 成果物は S3 の dept/<案件ID>/<ファイル名> に置く
 - D4：実装の前にキックオフ会議、完成の前に振り返り会議を開く（dept_talk.py）。
   部員への指示には「部の覚えておくこと」と、キックオフ会議の議事録（部長が直していれば直したもの）を入れる
 """
+import difflib
 import io
 import json
 import os
@@ -50,6 +52,8 @@ SMALL_APP_RULES = """# この部で作るアプリの決まり（小さなアプ
   Outputs に AppUrl（関数 URL）を必ず出す。表やバケットに固定の名前を付けない（同じアカウントに何個も作れるように）
   関数 URL の Cors は、画面と API が同じ URL なので基本は付けない。付けるなら AllowMethods に OPTIONS は入れない
   （使えるのは GET, PUT, HEAD, POST, PATCH, DELETE, * だけ）
+- 関数 URL は !GetAtt <関数の論理ID>Url.FunctionUrl で取り出す（例：AppFunction なら AppFunctionUrl.FunctionUrl。これが正しい書き方）
+- 個人用の小さなアプリなので、頼まれていない機能や、起こりそうにないことへの備えは作り込まない
 - boto3 以外のライブラリを使うときは backend/requirements.txt に書く
 - 外部の有料サービスや、API キーが必要なサービスは使わない
 - ログインが必要そうなら、作らずに「確認事項」として部長に聞く
@@ -426,6 +430,12 @@ def code_limits(member):
 
 
 FILE_RE = re.compile(r"^<<<FILE[ \t]+([^\n>]+?)[ \t]*>>>[ \t]*\n(.*?)^<<<END>>>[ \t]*$", re.S | re.M)
+EDIT_RE = re.compile(r"^<<<EDIT[ \t]+([^\n>]+?)[ \t]*>>>[ \t]*\n(.*?)^<<<TO>>>[ \t]*\n(.*?)^<<<END>>>[ \t]*$", re.S | re.M)
+EDIT_RULE = (
+    "直し方は2つあります。直す所が少ないファイルは、必ず EDIT で、変わる所だけを書いてください（料金を下げるため）。\n"
+    "<<<EDIT backend/app.py>>>\n（今のコードの、直す所。空白も改行もそのまま写す。ファイルの中で1か所だけに決まる長さにする）\n"
+    "<<<TO>>>\n（新しいコード）\n<<<END>>>\n"
+    "同じファイルに EDIT をいくつ書いてもかまいません。半分以上を書き直すときや新しいファイルだけ、FILE で全部を書きます。\n")
 FILE_RULE = (
     "ファイルは、1つずつ次の形で書いてください。中身は省略せず、完全に書くこと（「以下同じ」などは禁止）。\n"
     "<<<FILE backend/app.py>>>\n（このファイルの完全な中身）\n<<<END>>>\n")
@@ -434,7 +444,8 @@ TEST_RULES = (
     "- pytest で書く。PYTHONPATH に backend が入っているので、`import app` で backend/app.py を読み込む\n"
     "- 環境変数（表の名前など）は、import の前に os.environ に入れておく\n"
     "- AWS には本当にはつながない。boto3 の呼び出しは unittest.mock で置き換える\n"
-    "- 正常な入力だけでなく、空・長すぎる・範囲外・おかしな形（null や配列）の入力と、保存に失敗したときも試す\n")
+    "- 正常な入力だけでなく、空・長すぎる・範囲外・おかしな形（null や配列）の入力と、保存に失敗したときも試す\n"
+    "- 大事なものに絞って、全部で25件・200行くらいまでにする（似た入力は parametrize でまとめる）\n")
 QUALITY_RULES = (
     "# 画面の決まり\n"
     "- index.html に viewport の meta を入れ、スマホ（幅 390px）でもはみ出さず、小さくならずに使えるようにする\n"
@@ -457,7 +468,20 @@ def split_files(text):
 
 def outside_files(text):
     """ファイルの中身を除いた、説明と報告の部分"""
-    return re.sub(r"^<<<FILE .*", "", FILE_RE.sub("", text), flags=re.S | re.M).strip()
+    return re.sub(r"^<<<(FILE|EDIT) .*", "", EDIT_RE.sub("", FILE_RE.sub("", text)), flags=re.S | re.M).strip()
+
+
+def split_edits(text):
+    """答えから、部分的な書き換え [(パス, 元の部分, 新しい部分)] を取り出す"""
+    return [(p.strip().strip("`").lstrip("/"), old, new) for p, old, new in EDIT_RE.findall(FILE_RE.sub("", text))]
+
+
+def apply_edit(code, old, new):
+    """元の部分がちょうど1か所だけ見つかったら置き換える。見つからない・いくつもあるときは None"""
+    old, new = old.strip("\n"), new.strip("\n")
+    if not old.strip() or code.count(old) != 1:
+        return None
+    return code.replace(old, new)
 
 
 def writable(path, allowed):
@@ -551,26 +575,43 @@ def do_fix(item, feedback, done_text, test_log=False):
     prompt = (
         whole_context(item, limit) + TEST_RULES + "\n" + QUALITY_RULES + "\n"
         + ("# 実際に動かしたテストの結果（失敗）\n" if test_log else "# 指摘された問題\n") + f"{feedback}\n\n"
+        + ("" if test_log else "指摘が間違っている（今のままで正しく動く）と思ったら、直さずに、その理由を報告に書いてください。"
+                               "指摘されていない所は変えないでください。\n") +
         "原因を突き止めてから直してください。コードとテストを見比べ、間違っているほうを直すこと。"
         "テストを消したり、確かめる内容を弱めたりして通してはいけません。"
         "テストのほうを直したときは、なぜテストが間違っていたのかを報告に書いてください。\n"
-        "書くのは、直したファイルだけです。長さが足りなければ、大事なファイルから書いてください。\n" + FILE_RULE + REPORT_RULE)
+        "書くのは、直したファイルだけです。長さが足りなければ、大事なファイルから書いてください。\n" + EDIT_RULE + FILE_RULE + REPORT_RULE)
     text, stopped, cut = ask_full(item, rin, prompt, max_tokens=max_tokens, part="修正")
     allowed = {p for p in (item.get("artifacts") or {}) if not p.startswith(("drafts/", "docs/")) and p != "README.md"} \
         | {f["path"] for f in item.get("plan", [])}
-    changed = []
-    for path, code in split_files(text).items():
-        if writable(path, allowed):
-            save_artifact(item, path, code, "テスト" if path == TEST_PATH else "実装", rin["id"])
-            changed.append(path)
+    new_code = {p: c for p, c in split_files(text).items() if writable(p, allowed)}
+    missed = []  # 置き換える所が見つからなかった書き換え
+    for path, old, new in split_edits(text):
+        if not writable(path, allowed):
+            continue
+        code = new_code.get(path)
+        if code is None and path in (item.get("artifacts") or {}):
+            code = read_artifact(pid, path)
+        fixed = apply_edit(code or "", old, new)
+        if fixed is None:
+            missed.append(f"- {path}：\n{old[:300]}")
+        else:
+            new_code[path] = fixed
+    changed = list(new_code)
+    for path, code in new_code.items():
+        save_artifact(item, path, code, "テスト" if path == TEST_PATH else "実装", rin["id"])
     report = split_report(outside_files(text))[1]
     dp.append_history(pid, rin["id"], rin["name"], (report + "\n" if report else "") + (
         "直したファイル：" + "、".join(changed) if changed else "直したファイルはありません。"))
+    miss_note = ("\n\n（前回の EDIT のうち、次のものは元のコードが見つからず、直っていません。今のコードをよく見て書き直してください）\n"
+                 + "\n".join(missed)) if missed else ""
+    if test_log and missed and not changed:
+        dp.update_fields(pid, {"check": {**(item.get("check") or {}), "log": feedback + miss_note}})
     if not test_log:
         more = int(item.get("fix_more", 0))
-        if cut and changed and more < 2:  # 途中で切れたら、残りを続けて直す
-            dp.update_fields(pid, {"fix_more": more + 1, "review_feedback": feedback
-                                   + f"\n\n（{'、'.join(changed)} は直し終わりました。まだ直していない所だけを続けてください）"})
+        if ((cut and changed) or missed) and more < 2:  # 途中で切れた・置き換えに失敗したら、残りを続けて直す
+            done = f"\n\n（{'、'.join(changed)} は直しました。まだ直っていない所だけを続けてください）" if changed else ""
+            dp.update_fields(pid, {"fix_more": more + 1, "review_feedback": feedback + done + miss_note})
             return changed
         if cut and not changed:
             if not stopped:
@@ -578,6 +619,7 @@ def do_fix(item, feedback, done_text, test_log=False):
                        "白石さんのモデルを見直すか、指示を足して「再開」を押してください。")
             return changed
         dp.append_history(pid, rin["id"], rin["name"], done_text)
+        dp.update_fields(pid, {"fix_report": report[:1500]})  # 指摘への返事（次のレビューで氷室さんが読む）
         _go_test(pid)
     return changed
 
@@ -653,57 +695,139 @@ def do_test(item):
     dp.update_fields(pid, {"test_tries": tries + 1, **({"check": {}} if changed else {})})
 
 
+REVIEW_KINDS = {"broken": "動かない", "danger": "危ない", "minor": "できれば"}
+REVIEW_RULE = (
+    "# 判定の決まり\n"
+    "- broken（動かない）：ふつうに使うと、間違った結果になる・止まる・要件の機能が使えない\n"
+    "- danger（危ない）：鍵や個人情報の漏れ、他人のデータの読み書き、料金が大きくふくらむおそれ\n"
+    "- minor（できれば）：それ以外の全部。書き方の好み、もっと絞れる権限、足したほうがよいテスト、将来の備え、"
+    "要件に書いていない使い勝手など\n"
+    "- broken と danger は、scenario に「何をすると、何が起きるか」を具体的に書けるものだけ。"
+    "「場合がある」「かもしれない」としか書けないものは minor にする\n"
+    "- テスト（pytest）・JavaScript の文法・template.yaml の文法と参照名・画面のファイルが届くことは、"
+    "機械が実際に確かめて合格しています。これらを「動かない」と指摘しないこと\n"
+    "- 認証なしの公開と、DynamoDBCrudPolicy のような SAM の標準の権限（自分の表だけ）は、この部で認めています\n"
+    "- 指摘がなければ、fix は空の配列にする。無理に探さない\n\n"
+    "# 書き方\n"
+    "問題のある所だけを短く書く（全体で600字まで）。問題のない項目の一覧や表は書かない。\n"
+    "最後に判定を ```json のコードブロックで次の形で書いてください。\n"
+    '{"fix": [{"path": "直すファイル", "kind": "broken / danger / minor", "scenario": "何をすると何が起きるか", '
+    '"problem": "問題と直し方"}]}\n\n')
+
+
+def _reviewed_key(pid):
+    return f"dept/{pid}/_build/reviewed.json"
+
+
+def code_files(item):
+    return {p: read_artifact(item["project_id"], p) for p in sorted(item.get("artifacts") or {})
+            if not p.startswith(("drafts/", "docs/")) and p != "README.md"}
+
+
+def save_reviewed(item):
+    """レビューしたときのコードを残しておく（次のレビューで、変わった所だけを見るため）"""
+    files.s3().put_object(Bucket=files.bucket(), Key=_reviewed_key(item["project_id"]),
+                          Body=json.dumps(code_files(item), ensure_ascii=False).encode("utf-8"))
+
+
+def changes_since_review(item):
+    """前のレビューから変わった所（diff）。前の記録がなければ None"""
+    try:
+        obj = files.s3().get_object(Bucket=files.bucket(), Key=_reviewed_key(item["project_id"]))
+        before = json.loads(obj["Body"].read())
+    except Exception:
+        return None
+    now, parts = code_files(item), []
+    for path in sorted(set(before) | set(now)):
+        a, b = before.get(path, ""), now.get(path, "")
+        if a != b:
+            parts.append("".join(difflib.unified_diff(
+                a.splitlines(True), b.splitlines(True), f"前/{path}", f"今/{path}", n=8)))
+    return "\n".join(parts) or "（変わった所はありません）"
+
+
+def read_verdict(body):
+    """レビューの答えから指摘の一覧を取り出す。読めなければ None（合格とはみなさない）"""
+    data = json_block(body)
+    if not isinstance(data, dict) or not isinstance(data.get("fix"), list):
+        return None
+    out = []
+    for x in data["fix"]:
+        if not isinstance(x, dict) or not str(x.get("problem", "")).strip():
+            continue
+        kind = str(x.get("kind", "")).strip().lower()
+        scenario = str(x.get("scenario", "")).strip()
+        if kind not in REVIEW_KINDS or (kind != "minor" and not scenario):
+            kind = "minor"  # 何が起きるかを書けない指摘では差し戻さない
+        out.append({"path": str(x.get("path", ""))[:100], "kind": kind, "scenario": scenario[:500],
+                    "problem": str(x["problem"])[:1000]})
+    return out
+
+
 def do_review(item):
+    """1回目は全部を見る。2回目からは、前の指摘が直ったかと、変わった所だけを見る"""
+    pid = item["project_id"]
     m = _member("m09")
-    _working(item, m, "コードを点検しています")
-    prompt = (
-        "要件定義書・設計書・コード・テストを点検し、レビュー結果（Markdown）を書いてください。\n"
-        "テスト（pytest）は、実際に動かして通っています。テストではわからない問題に集中してください。\n"
-        "見る点：要件どおりか / 動かない誤り / 鍵や個人情報の漏れ / 危ない書き方（入力の確かめ不足など）/ 権限の付けすぎ / 料金 / "
-        "テストが甘くないか。\n"
-        "画面は、頭の中で1手ずつ動かして確かめること：途中の操作（リセット・連打・待ち時間中の操作）、エラーのとき、スマホの幅。\n"
-        "細かい好みの問題では差し戻さず、動かない・危ない問題があるときだけ差し戻してください。\n"
-        "最後に判定を ```json のコードブロックで次の形で書いてください。\n"
-        '{"verdict": "pass" または "fail", "fix": [{"path": "直すファイル", "problem": "問題と直し方"}]}\n\n'
-        f"# 要件定義書\n{read_artifact(item['project_id'], 'docs/requirements.md')}\n\n"
-        f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# コードとテスト\n{code_bundle(item, code_limits(m)[1])}"
-        + REPORT_RULE
-    )
-    text, stopped = ask(item, m, prompt, max_tokens=8000)
+    open_points = item.get("review_points") or []
+    diff = changes_since_review(item) if open_points else None
+    if diff is None:
+        _working(item, m, "コードを点検しています")
+        prompt = (
+            "要件定義書・設計書・コード・テストを点検してください。\n"
+            "見る点：要件どおりか / 動かない誤り / 鍵や個人情報の漏れ / 危ない書き方 / テストが要件を確かめているか。\n"
+            "画面は、頭の中で1手ずつ動かして確かめること：途中の操作（リセット・連打・待ち時間中の操作）、エラーのとき、スマホの幅。\n"
+            "2回目からは直した所しか見ません。差し戻すべき問題は、今回ですべて挙げてください。\n\n" + REVIEW_RULE
+            + f"# 要件定義書\n{read_artifact(pid, 'docs/requirements.md')}\n\n"
+            f"# 設計書\n{read_artifact(pid, 'docs/design.md')}\n\n# コードとテスト\n{code_bundle(item, code_limits(m)[1])}"
+            + REPORT_RULE)
+    else:
+        _working(item, m, "直した所を確かめています")
+        points = "\n".join(f"{i}. {x['path']}：{x['problem']}（{x.get('scenario', '')}）" for i, x in enumerate(open_points, 1))
+        prompt = (
+            "前回あなたが差し戻した指摘が直ったかを確かめてください。見るのは次の2つだけです。\n"
+            "1. 前回の指摘が直ったか（まだなら、もう一度 fix に入れる）\n"
+            "2. 今回変わった所が、新しく何かを壊していないか\n"
+            "変わっていない所への新しい指摘はしないこと。白石さんの返事に筋が通っていれば、その指摘は取り下げてください。\n\n"
+            + REVIEW_RULE + f"# 前回の指摘\n{points}\n\n# 白石さんの返事\n{item.get('fix_report') or '（なし）'}\n\n"
+            f"# 部長からのコメント・指示\n{boss_notes(item)}\n\n# 変わった所（diff）\n{diff[:code_limits(m)[1]]}" + REPORT_RULE)
+    text, stopped = ask(item, m, prompt, max_tokens=4000)
     body, report = split_report(text)
     rework = int((item.get("rework") or {}).get("実装", 0))
-    save_artifact(item, f"docs/review-{rework + 1}.md", body + "\n", "レビュー", m["id"])
-    verdict = json_block(body)
-    if not isinstance(verdict, dict) or verdict.get("verdict") not in ("pass", "fail"):
-        verdict = None
-    fixes = [x for x in (verdict or {}).get("fix") or [] if isinstance(x, dict) and x.get("path") in (item.get("artifacts") or {})]
-    dp.append_history(item["project_id"], m["id"], m["name"], report or "点検しました。")
-    if stopped:
-        return
-    if verdict is None:  # 判定が読めないときに「合格」にしない
+    number = int(item.get("review_count", 0)) + 1
+    save_artifact(item, f"docs/review-{number}.md", body + "\n", "レビュー", m["id"])
+    dp.update_fields(pid, {"review_count": number})
+    dp.append_history(pid, m["id"], m["name"], report or "点検しました。")
+    points = read_verdict(body)
+    if points is None:  # 判定が読めないときに「合格」にしない
         again = int(item.get("review_retry", 0)) + 1
-        dp.update_fields(item["project_id"], {"review_retry": again})
-        if again >= 2:
-            dp.update_fields(item["project_id"], {"review_retry": 0})
+        dp.update_fields(pid, {"review_retry": again % 2})
+        if again >= 2 and not stopped:
             _pause(item, "error", "レビューの判定を読み取れませんでした。「再開」を押すと、もう一度レビューします。")
         return
-    if verdict.get("verdict") != "fail" or not fixes:
-        _advance(item, "完成")
+    save_reviewed(item)
+    must = [x for x in points if x["kind"] != "minor"]
+    minor = [x for x in points if x["kind"] == "minor"]
+    dp.update_fields(pid, {"review_points": must, "review_retry": 0, "fix_report": ""})
+    if minor:
+        dp.append_history(pid, m["id"], m["name"], "差し戻すほどではないけれど、次に直すとよい所です：\n"
+                          + "\n".join(f"- {x['path']}：{x['problem'][:200]}" for x in minor[:5]))
+    if not must:
+        dp.update_fields(pid, {"stage": "完成", "working_member": ""})
         return
+    listing = "\n".join(f"- {x['path']}（{REVIEW_KINDS[x['kind']]}）：{x['problem']}\n  起きること：{x['scenario']}" for x in must)
     if rework >= dp.MAX_REWORK:
-        dp.update_fields(item["project_id"], {"status": "一時停止", "pause_reason": "rework", "working_member": ""})
-        dp.append_history(item["project_id"], "m01", "真田 誠一",
-                          f"レビューの差し戻しが上限（{dp.MAX_REWORK}回）に達したので、作業を止めました。"
-                          "レビュー結果を見て、このまま完成にするか、指示を書いて「再開」するかを決めてください。")
-        _notify(item["project_id"], "rework limit", "レビューの差し戻しが上限に達したので、案件を止めました。")
+        # 残った指摘は review_points にあるので、「再開」すると、まずそこを直す
+        dp.update_fields(pid, {"review_feedback": listing})
+        if not stopped:
+            _pause(item, "rework", f"レビューの差し戻しが上限（{dp.MAX_REWORK}回）に達したので、作業を止めました。残っている指摘：\n{listing}\n\n"
+                   "このまま完成にするか、「再開」（あと1回だけ直します）かを決めてください。")
         return
-    feedback = "\n".join(f"- {x['path']}：{x.get('problem', '')}" for x in fixes)
     rw = dict(item.get("rework") or {})
     rw["実装"] = rework + 1
-    dp.update_fields(item["project_id"], {"rework": rw})
-    dp.append_history(item["project_id"], "m01", "真田 誠一",
-                      f"氷室さんの指摘を受けて、実装に差し戻します（{rework + 1}回目 / 上限 {dp.MAX_REWORK}回）。")
-    start_implementation(item["project_id"], [x["path"] for x in fixes], "fix", feedback)
+    dp.update_fields(pid, {"rework": rw})
+    dp.append_history(pid, "m01", "真田 誠一",
+                      f"氷室さんの指摘を受けて、実装に差し戻します（{rework + 1}回目 / 上限 {dp.MAX_REWORK}回）。\n{listing}")
+    start_implementation(pid, [], "fix", listing)
 
 
 def do_finish(item):
@@ -800,8 +924,8 @@ def resume(project_id):
     fields = {"status": "進行中", "pause_reason": ""}
     if item.get("pause_reason") == "rework":
         rw = dict(item.get("rework") or {})
-        rw["実装"] = 0
-        fields["rework"] = rw  # 部長の判断で、差し戻しの回数を数え直す
+        rw["実装"] = dp.MAX_REWORK  # 数え直さない。残った指摘をあと1回だけ直して、レビューも1回だけ
+        fields.update({"rework": rw, "stage": "実装", "impl_mode": "fix", "impl_queue": [], "fix_more": 0})
     if item.get("pause_reason") == "tests":
         fields["test_tries"] = 0  # 直す回数を数え直して、最後の結果から続ける
     if item.get("pause_reason") == "error":

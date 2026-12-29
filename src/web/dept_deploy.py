@@ -254,9 +254,11 @@ def fix_from_tests(project_id):
         feedback = ("CodeBuild でテストを動かしたら、次のように失敗しました。テストかコードの誤りを直してください。"
                     "コードが正しくテストが間違っているなら、テストのほうを直してください。\n" + deploy.get("log", ""))
     was = deploy["state"]
-    rw["実装"] = int(rw.get("実装", 0)) + 1
+    rw["実装"] = 1  # 完成後の直しは、レビューの差し戻しをあと1回まで
     deploy["state"] = ""
-    dp.update_fields(project_id, {"status": "進行中", "rework": rw, "deploy": deploy, "finish_step": "report"})
+    dp.update_fields(project_id, {"status": "進行中", "rework": rw, "deploy": deploy, "finish_step": "report",
+                               # レビューは、直した所だけを見る
+                               "review_points": [{"path": "", "problem": feedback[-1500:], "scenario": "テストかデプロイの失敗"}]})
     dp.append_history(project_id, "", "部長", "テストが通るように直してください。" if was == "tests_failed"
                       else "デプロイが通るように、template.yaml を直してください。")
     start_implementation(project_id, [], "fix", feedback)

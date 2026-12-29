@@ -2090,8 +2090,8 @@
         if (pj.pause_reason === "budget") {
           p("上限金額に達したので止まっています。続けるときは「依頼を直す」で上限金額を上げてください（自動で再開します）。");
         } else if (pj.pause_reason === "rework") {
-          p("レビューの差し戻しが上限に達したので止まっています。レビュー結果を見て決めてください。");
-          row.append(btn("▶ 指示を足して再開", "primary", () => pjAction("resume", {})),
+          p("レビューの差し戻しが上限に達したので止まっています。履歴の最後の指摘を見て決めてください。");
+          row.append(btn("▶ あと1回だけ直す", "primary", () => pjAction("resume", {})),
                      btn("このまま完成にする", "", () => pjAction("finish", {})));
         } else if (pj.pause_reason === "tests") {
           p("何度か直しましたが、テストが通らないので止まっています。履歴の最後の結果を見て決めてください。");

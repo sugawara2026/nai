@@ -481,7 +481,7 @@ class DeptWorld:
         return self.dw.run(self.item["project_id"], None)
 
 
-REVIEW_OK = '問題なし\n```json\n{"verdict": "pass", "fix": []}\n```'
+REVIEW_OK = '問題なし\n```json\n{"fix": []}\n```'
 
 
 def _stop_at_finish(monkeypatch, world):
@@ -535,7 +535,8 @@ def test_review_without_verdict_is_not_pass(monkeypatch, tmp_path):
 
 
 def test_review_fail_goes_back_through_tests(monkeypatch, tmp_path):
-    fail = '```json\n{"verdict": "fail", "fix": [{"path": "backend/app.py", "problem": "範囲の確認がない"}]}\n```'
+    fail = ('```json\n{"fix": [{"path": "backend/app.py", "kind": "broken", "scenario": "0人で押すと止まる", '
+            '"problem": "範囲の確認がない"}, {"path": "template.yaml", "kind": "minor", "problem": "権限を絞れる"}]}\n```')
     w = DeptWorld(monkeypatch, tmp_path, [fail, _file("backend/app.py", GOOD_APP), REVIEW_OK])
     _stop_at_finish(monkeypatch, w)
     w.s3.update({"backend/app.py": "x = 1\n", "template.yaml": TEMPLATE, "tests/test_app.py": GOOD_TEST})
@@ -546,6 +547,65 @@ def test_review_fail_goes_back_through_tests(monkeypatch, tmp_path):
     w.finish_build()
     w.run()
     assert w.item["status"] == "完了" and w.item["rework"]["実装"] == 1
+    # 2回目のレビューは、前の指摘と変わった所だけを見る
+    assert "範囲の確認がない" in w.prompts[2] and "-x = 1" in w.prompts[2]
+    assert "# 設計書" not in w.prompts[2] and TEMPLATE not in w.prompts[2]
+    assert "権限を絞れる" not in w.prompts[1]  # 細かい指摘は直させない
+
+
+def _in_review(monkeypatch, tmp_path, answers):
+    w = DeptWorld(monkeypatch, tmp_path, answers)
+    _stop_at_finish(monkeypatch, w)
+    w.s3.update({"backend/app.py": GOOD_APP, "template.yaml": TEMPLATE, "tests/test_app.py": GOOD_TEST})
+    w.item["artifacts"].update({"backend/app.py": {}, "template.yaml": {}, "tests/test_app.py": {}})
+    w.item.update(stage="レビュー")
+    return w
+
+
+def test_review_minor_or_vague_points_do_not_send_back(monkeypatch, tmp_path):
+    vague = ('```json\n{"verdict": "fail", "fix": [{"path": "template.yaml", "kind": "broken", "scenario": "", "problem": "動かない場合がある"},'
+             ' {"path": "backend/app.py", "kind": "minor", "problem": "名前を変えたい"}]}\n```')
+    w = _in_review(monkeypatch, tmp_path, [vague])
+    w.run()
+    assert w.item["status"] == "完了" and not w.builds
+    assert any("名前を変えたい" in h["text"] for h in w.item["history"])
+
+
+def test_review_limit_and_one_more_round(monkeypatch, tmp_path):
+    fail = '```json\n{"fix": [{"path": "backend/app.py", "kind": "danger", "scenario": "開くと鍵が見える", "problem": "鍵が漏れる"}]}\n```'
+    edit = "<<<EDIT backend/app.py>>>\nlet a = %d;\n<<<TO>>>\nlet a = %d;\n<<<END>>>\n"
+    w = _in_review(monkeypatch, tmp_path, [fail, edit % (1, 2), fail, edit % (2, 3), fail, edit % (3, 4), fail])
+    w.item["artifacts"]["backend/app.py"] = {}
+    for _ in range(2):
+        w.run()
+        w.finish_build()
+    w.run()
+    assert (w.item["status"], w.item["pause_reason"], w.item["review_count"]) == ("一時停止", "rework", 3)
+    w.dw.resume(w.item["project_id"])  # 再開しても、直すのもレビューも1回だけ
+    w.run()
+    w.finish_build()
+    w.run()
+    assert w.item["status"] == "一時停止" and w.item["review_count"] == 4 and not w.answers
+    assert "let a = 4;" in w.s3["backend/app.py"]
+
+
+def test_edits_replace_only_one_place():
+    import dept_work as dw
+    assert dw.apply_edit("a\nb\nc\n", "b\n", "x\ny\n") == "a\nx\ny\nc\n"
+    assert dw.apply_edit("b\nb\n", "b", "x") is None and dw.apply_edit("a", "z", "x") is None
+    assert dw.apply_edit("a", "\n", "x") is None
+    text = "<<<EDIT a.py>>>\nold\n<<<TO>>>\nnew\n<<<END>>>\n" + _file("b.py", "all\n") + dw.REPORT_MARK + "\n直した"
+    assert dw.split_edits(text) == [("a.py", "old\n", "new\n")] and dw.split_files(text) == {"b.py": "all\n"}
+    assert dw.split_report(dw.outside_files(text))[1] == "直した"
+
+
+def test_missed_edit_is_retried(monkeypatch, tmp_path):
+    good = "<<<EDIT backend/app.py>>>\nlet a = 1;\n<<<TO>>>\nlet a = 5;\n<<<END>>>\n"
+    w = _in_review(monkeypatch, tmp_path, [good.replace("let a = 1;", "ない行"), good])
+    w.item.update(stage="実装", impl_mode="fix", review_feedback="aを5に")
+    w.run()
+    assert "ない行" in w.prompts[1] and "let a = 5;" in w.s3["backend/app.py"]
+    assert w.item["stage"] == "テスト" and len(w.builds) == 1
 
 
 def test_failed_start_can_be_resumed(monkeypatch, tmp_path):
