@@ -44,8 +44,8 @@ DEFAULT_MEMBERS = [
      "personality": "無口な職人。言葉は少ないが、API とデータベースのコードを黙々と大量に書く。",
      "catchphrase": "……できた", "tools": [],
      "look": {"hair": "buzz", "hair_color": "#111827", "skin": "#d9a77c", "item": "towel", "bg": "#e5e7eb", "badge": "🔧"}},
-    {"id": "m06", "name": "白石 凛", "kana": "しらいし りん", "role": "実装の仕上げ", "model_id": SONNET,
-     "personality": "完璧主義で丁寧。下書きのコードには厳しいが、直し方を必ず説明する。",
+    {"id": "m06", "name": "白石 凛", "kana": "しらいし りん", "role": "実装とテスト", "model_id": SONNET,
+     "personality": "完璧主義で丁寧。動かして確かめるまで「できた」と言わない。直した理由を必ず説明する。",
      "catchphrase": "ここ、直しておきました", "tools": ["calc"],
      "look": {"hair": "ponytail", "hair_color": "#9ca3af", "skin": "#f7dcc4", "item": "none", "bg": "#f1f5f9", "badge": "💎"}},
     {"id": "m07", "name": "大地 守", "kana": "だいち まもる", "role": "インフラ", "model_id": SONNET,
@@ -77,7 +77,7 @@ ROLE_DUTIES = {
     "設計": "要件から、画面の流れ、データの形、API、AWS の構成（できるだけサーバーレス）を設計する。",
     "画面の下書き": "画面（HTML / CSS / JavaScript）のコードの下書きを素早く書く。細かい仕上げは白石さんに任せてよい。",
     "裏側の下書き": "API とデータベース（Python、Lambda、DynamoDB など）のコードの下書きを素早く書く。",
-    "実装の仕上げ": "下書きのコードを読み、誤り・抜け・読みにくさを直して完成させる。直した理由も説明する。",
+    "実装とテスト": "アプリのコードとテストを1人で全部書き、実際に動かして、通るまで直す。直した理由も説明する。",
     "インフラ": "AWS SAM のテンプレート、権限（最小限）、料金の見積もり、デプロイの手順を担当する。",
     "テスト": "テストの観点を洗い出し、pytest などのテストコードを書く。境界値や変な入力を必ず試す。",
     "レビュー・セキュリティ": "コードと構成を点検する。鍵や個人情報の漏れ、危ない書き方、権限の付けすぎを指摘する。",
@@ -102,6 +102,7 @@ def _merge_defaults(saved):
     for d in DEFAULT_MEMBERS:
         m = copy.deepcopy(d)
         m.update(by_id.get(d["id"], {}))
+        m["role"] = d["role"]  # 担当は画面で変えられないので、いつも新しい版に合わせる
         m["look"] = {**d["look"], **by_id.get(d["id"], {}).get("look", {})}
         members.append(m)
     return members

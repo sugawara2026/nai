@@ -132,6 +132,12 @@ Resources:
             TopicName: !GetAtt BriefingTopic.TopicName
         - LambdaInvokePolicy:
             FunctionName: nai-dept-worker
+        # 作っている途中のテストを動かす
+        - Statement:
+            - Effect: Allow
+              Action:
+                - codebuild:StartBuild
+              Resource: !GetAtt DeptBuildProject.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -140,7 +146,7 @@ Resources:
                 - arn:aws:bedrock:*::foundation-model/*
                 - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
       Events:
-        # D5：デプロイ（CodeBuild）が終わったら、結果を案件に書く
+        # D5：テストやデプロイ（CodeBuild）が終わったら、結果を案件に書く
         BuildDone:
           Type: EventBridgeRule
           Properties:
@@ -156,6 +162,8 @@ Resources:
                   - SUCCEEDED
                   - FAILED
                   - STOPPED
+                  - TIMED_OUT
+                  - FAULT
 
   # D5：部が作ったアプリのビルド係（テスト → GitHub → 部専用アカウントへデプロイ / 片付け）
   DeptBuildRole:

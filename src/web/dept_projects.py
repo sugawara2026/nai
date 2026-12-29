@@ -26,13 +26,13 @@ APPROVAL_STAGES = ["要件定義", "設計"]
 MAX_REWORK = 2
 ALERT_RATIO = 0.8
 
-# 状態：進行中 / 承認待ち / 一時停止（上限金額や差し戻しの上限） / 完了 / 中止
+# 状態：進行中 / 承認待ち / 一時停止（上限金額・差し戻しの上限・テストが通らない） / 完了 / 中止
 STATUSES = ["進行中", "承認待ち", "一時停止", "完了", "中止"]
 
 # 段階ごとの担当（部員の id。dept.DEFAULT_MEMBERS と同じ）
 STAGE_OWNERS = {
     "受付": "m01", "要件定義": "m02", "設計": "m03", "実装": "m06",
-    "テスト": "m08", "レビュー": "m09", "完成": "m01",
+    "テスト": "m06", "レビュー": "m09", "完成": "m01",
 }
 
 USERS_CHOICES = ["自分だけ", "家族", "社内の数人", "社内の多くの人", "一般公開"]
@@ -320,6 +320,8 @@ def public(item, with_history=False):
         "battle": _battle_public(item.get("pending_battle")),
         "working_on": item.get("working_on", ""),
         "pause_reason": item.get("pause_reason", ""),
+        "checking": stage == "テスト" and (item.get("check") or {}).get("state") == "running",
+        "test_tries": int(item.get("test_tries", 0)),
         "artifacts": sorted(
             [{"path": k, "stage": v.get("stage", ""), "by": v.get("by", ""), "size": int(v.get("size", 0)),
               "at": v.get("at", "")} for k, v in (item.get("artifacts") or {}).items()],

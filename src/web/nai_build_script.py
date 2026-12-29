@@ -2,7 +2,7 @@
 
 zip の中身:  _nai_build.py（このファイル）と app/（部が作ったアプリ）
 環境変数:
-  MODE            deploy（テスト → GitHub → デプロイ）/ delete（片付け）
+  MODE            deploy（テスト → GitHub → デプロイ）/ delete（片付け）/ check（作っている途中のテストと点検だけ）
   PROJECT_ID      案件の ID
   STACK_NAME      部のアカウントに作るスタックの名前
   TARGET_ROLE_ARN 部のアカウントで借りる役割（nai-dept-deploy）
@@ -15,6 +15,7 @@ zip の中身:  _nai_build.py（このファイル）と app/（部が作った�
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -26,6 +27,7 @@ REGION = os.environ.get("AWS_REGION", "ap-northeast-1")
 APP = os.path.join(os.getcwd(), "app")
 result = {"mode": os.environ.get("MODE", "deploy"), "tests": "skipped", "github": "", "deploy": "", "outputs": {},
           "log": "", "error": ""}
+TEST_FILE = "tests/test_app.py"
 SECRETS = []  # ログに出さない文字（GitHub のトークン）
 
 
@@ -35,13 +37,13 @@ def mask(text):
     return text
 
 
-def sh(cmd, cwd=APP, env=None):
+def sh(cmd, cwd=None, env=None, limit=3000):
     """コマンドを動かして (成功したか, 出力の最後の部分) を返す"""
-    p = subprocess.run(cmd, cwd=cwd, env=env, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(cmd, cwd=cwd or APP, env=env, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     out = mask(p.stdout)
     print(mask(cmd))
     print(out)
-    return p.returncode == 0, out[-3000:]
+    return p.returncode == 0, out[-limit:]
 
 
 def target_env():
@@ -92,18 +94,111 @@ def ensure_requirements():
     return needed
 
 
+def test_env():
+    """テストを動かす環境変数。AI が書いたコードなので、CodeBuild の本物の権限は渡さない"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "CODEBUILD_"))}
+    env.update({"PYTHONPATH": os.pathsep.join([os.path.join(APP, "backend"), APP]), "AWS_DEFAULT_REGION": REGION,
+                "AWS_REGION": REGION, "AWS_ACCESS_KEY_ID": "testing", "AWS_SECRET_ACCESS_KEY": "testing",
+                "AWS_EC2_METADATA_DISABLED": "true"})
+    return env
+
+
 def run_tests():
     if os.environ.get("SKIP_TESTS") == "1" or not os.path.isdir(os.path.join(APP, "tests")):
         result["tests"] = "skipped"
         return True
     if os.path.exists(os.path.join(APP, "backend", "requirements.txt")):
-        sh("pip install -q -r backend/requirements.txt")
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([os.path.join(APP, "backend"), APP]),
-               AWS_DEFAULT_REGION=REGION)
-    ok, out = sh("python -m pytest -q tests", env=env)
+        ok, out = sh("pip install -q -r backend/requirements.txt")
+        if not ok:
+            result["tests"], result["log"] = "failed", "点検：backend/requirements.txt の部品を入れられません\n" + out
+            return False
+    ok, out = sh("timeout 240 python -m pytest -q --tb=short -p no:cacheprovider tests", env=test_env(), limit=7000)
+    if not ok and not re.search(r"\b(failed|errors?)\b", out):
+        out += "\n点検：テストが最後まで終わりませんでした（4分で打ち切り。終わらない処理がないか確かめてください）"
     result["tests"] = "passed" if ok else "failed"
     result["log"] = out
     return ok
+
+
+# 画面を本物の URL と同じ形で呼び出し、index.html が使うファイルまで届くかを確かめる（別のプロセスで動かす）
+PAGE_CHECK = r"""
+import base64, html.parser, json, posixpath, sys
+from urllib.parse import urljoin, urlparse
+from unittest import mock
+import boto3
+boto3.resource = mock.MagicMock(); boto3.client = mock.MagicMock()
+import app
+def get(path):
+    r = app.lambda_handler({"version": "2.0", "rawPath": path, "rawQueryString": "", "headers": {}, "isBase64Encoded": False,
+        "requestContext": {"http": {"method": "GET", "path": path}}}, None)
+    body = r.get("body") or ""
+    if r.get("isBase64Encoded"): body = base64.b64decode(body).decode("utf-8", "replace")
+    return int(r.get("statusCode", 200)), body
+class P(html.parser.HTMLParser):
+    refs, viewport = [], False
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "script" and a.get("src"): self.refs.append(a["src"])
+        if tag == "link" and a.get("href") and "stylesheet" in (a.get("rel") or ""): self.refs.append(a["href"])
+        if tag == "meta" and (a.get("name") or "").lower() == "viewport": self.viewport = True
+status, page = get("/")
+if status != 200 or "<" not in page: print(f"点検：GET / が画面を返しません（{status}）"); sys.exit()
+p = P(); p.feed(page)
+if not p.viewport: print("点検：index.html に viewport の meta がありません（スマホで小さく表示される）")
+for ref in p.refs:
+    u = urlparse(urljoin("https://app.local/", ref))
+    if u.netloc != "app.local": continue
+    status, body = get(u.path)
+    if status != 200 or not body.strip(): print(f"点検：index.html が使う {ref} を backend/app.py が返しません（{status}）")
+"""
+
+
+def extra_checks():
+    """テストではわからない所の点検：画面のファイル・JavaScript の文法・template.yaml。見つけた問題を返す"""
+    problems = []
+    if not os.path.isfile(os.path.join(APP, TEST_FILE)):
+        problems.append(f"点検：{TEST_FILE} がありません。pytest のテストを書いてください")
+    template = os.path.join(APP, "template.yaml")
+    env = test_env()
+    if os.path.exists(template):  # Lambda に渡す環境変数（表の名前など）を、仮の値で入れておく
+        for name in re.findall(r"^\s+([A-Z][A-Z0-9_]+):", open(template, encoding="utf-8").read(), re.M):
+            env.setdefault(name, "test")
+    try:
+        p = subprocess.run([sys.executable, "-c", PAGE_CHECK], cwd=APP, env=env, text=True, timeout=60,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        problems += [x for x in p.stdout.splitlines() if x.startswith("点検：")]
+        if p.returncode != 0:
+            problems.append("点検：backend/app.py で画面（GET /）を呼び出すとエラーになります\n" + p.stderr[-1500:])
+    except subprocess.TimeoutExpired:
+        problems.append("点検：backend/app.py で画面（GET /）を呼び出しても、60秒たっても終わりません")
+    if subprocess.run("command -v node", shell=True, stdout=subprocess.DEVNULL).returncode == 0:
+        for root, _, names in os.walk(os.path.join(APP, "backend")):
+            for name in names:
+                path = os.path.join(root, name)
+                # import / export を使う JS は、この方法では正しく調べられないので飛ばす
+                if name.endswith(".js") and not re.search(r"^\s*(import|export)\s", open(path, encoding="utf-8").read(), re.M):
+                    q = subprocess.run(["node", "--check", path], text=True, capture_output=True)
+                    if q.returncode != 0:
+                        problems.append(f"点検：{os.path.relpath(path, APP)} の文法が誤っています\n{q.stderr[-800:]}")
+    if not os.path.exists(template):
+        problems.append("点検：template.yaml がありません")
+    else:
+        try:  # 警告は無視して、確実な誤り（E）だけを見る
+            q = subprocess.run(["cfn-lint", "-t", template, "--regions", REGION, "--ignore-checks", "W", "I"],
+                               text=True, capture_output=True, timeout=120)
+            if q.returncode != 0 and re.search(r"^E\d{4}", q.stdout, re.M):
+                problems.append("点検：template.yaml に誤りがあります\n" + q.stdout[-2000:].replace(APP + os.sep, ""))
+        except (OSError, subprocess.TimeoutExpired):
+            pass  # 点検の道具がないときは飛ばす（デプロイのときに確かめる）
+    return problems
+
+
+def check():
+    ok = run_tests()
+    result["tests"] = ""  # 点検の途中で止まったときに、合格にならないように
+    problems = extra_checks()
+    result["tests"] = "passed" if ok and not problems else "failed"
+    result["log"] = "\n".join([result["log"]] + problems).strip()
 
 
 def github_request(method, url, token, body=None):
@@ -226,6 +321,8 @@ def main():
             result["requirements_added"] = added
         if result["mode"] == "delete":
             delete()
+        elif result["mode"] == "check":
+            check()
         elif run_tests():
             push_github()
             deploy()

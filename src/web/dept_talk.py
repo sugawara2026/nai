@@ -28,7 +28,7 @@ CHAT_KEY = "dept_chat"
 MAX_LESSONS = 30
 CHEAP_MODEL = config.ROUTER_MODEL_ID  # 雑談と議事録は安いモデル（Haiku）
 
-KICKOFF_MEMBERS = ["m01", "m03", "m04", "m05", "m07", "m09"]   # 真田・黒川・日向・鉄・大地・氷室
+KICKOFF_MEMBERS = ["m01", "m03", "m04", "m05", "m07", "m06", "m09"]   # 真田・黒川・日向・鉄・大地・白石・氷室
 RETRO_MEMBERS = ["m01", "m06", "m08", "m09", "m11"]            # 真田・白石・桃井・氷室・映
 
 CHAT_TOPICS = [
@@ -202,7 +202,7 @@ def run_meeting(kind, project, material):
     members = {m["id"]: m for m in dept.get_members()}
     ids = KICKOFF_MEMBERS if kind == "kickoff" else RETRO_MEMBERS
     name = "キックオフ会議" if kind == "kickoff" else "振り返り会議"
-    goal = ("これから作るアプリの作り方と分担を確認し、それぞれの立場から気になる点・工夫したい点を出し合う"
+    goal = ("これから白石さんが1人でコードとテストを書くので、それぞれの立場から気になる点・工夫したい点を白石さんに伝える"
             if kind == "kickoff" else
             "完成した案件を振り返り、うまくいった点・次に直す点を出し合う。動画担当は紹介動画の見せ場も提案する")
     lines, total = [], 0

@@ -2093,6 +2093,10 @@
           p("レビューの差し戻しが上限に達したので止まっています。レビュー結果を見て決めてください。");
           row.append(btn("▶ 指示を足して再開", "primary", () => pjAction("resume", {})),
                      btn("このまま完成にする", "", () => pjAction("finish", {})));
+        } else if (pj.pause_reason === "tests") {
+          p("何度か直しましたが、テストが通らないので止まっています。履歴の最後の結果を見て決めてください。");
+          row.append(btn("▶ 指示を足して再開", "primary", () => pjAction("resume", {})),
+                     btn("このまま完成にする", "", () => pjAction("finish", {})));
         } else {
           p("エラーで止まっています。時間をおいて再開してください。");
           row.append(btn("▶ 再開", "primary", () => pjAction("resume", {})));
@@ -2101,7 +2105,8 @@
       } else if (pj.status === "進行中") {
         box.className = "run";
         box.innerHTML = '<span class="spin">⚙️</span> ';
-        box.append((owner ? owner.name + "さん" : "部員") + (pj.working_on ? "：" + pj.working_on + "…" : "が作業の準備をしています…"));
+        if (pj.checking) box.append("白石さんのコードを実際に動かして、テストしています…（1〜3分ほど）" + (pj.test_tries ? "　直した回数：" + pj.test_tries : ""));
+        else box.append((owner ? owner.name + "さん" : "部員") + (pj.working_on ? "：" + pj.working_on + "…" : "が作業の準備をしています…"));
       } else if (pj.status === "完了") {
         box.className = "done";
         const d = pj.deploy || {};

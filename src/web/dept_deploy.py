@@ -6,12 +6,13 @@
   役割 nai-dept-deploy を借りて入る（NAI のビルド係の役割からしか借りられない）
 - 終わると EventBridge が作業係（dept_work.lambda_handler）を起こし、handle_build() が結果を案件に書く
 - 「🗑 アプリを片付ける」では、同じ CodeBuild でスタックを消す（GitHub のリポジトリは残す）
-- テストが通らなかったら、白石さんに直してもらうか（fix_from_tests）、テストを飛ばしてデプロイできる
+- 作っている途中のテストも、同じ CodeBuild で動かす（start_check：テストと画面の点検だけ。GitHub・デプロイはしない）
+- デプロイ前のテストが通らなかったら、白石さんに直してもらうか（fix_from_tests）、テストを飛ばしてデプロイできる
 """
 import io
 import json
 import os
-import re
+import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
 
@@ -107,6 +108,70 @@ def start(project_id, mode="deploy", skip_tests=False):
     return dp.get(project_id)
 
 
+# 途中のテストで使う手順（SAM を入れないので、デプロイより早く終わる）
+CHECK_BUILDSPEC = """version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - pip install -q boto3 pytest
+      - pip install -q cfn-lint || true
+  build:
+    commands:
+      - aws s3 cp "$SRC_S3" src.zip
+      - python -c "import zipfile; zipfile.ZipFile('src.zip').extractall('.')"
+      - python _nai_build.py
+"""
+
+
+def start_check(item):
+    """作っている途中のアプリのテストを、CodeBuild で動かし始める（結果は handle_check に届く）"""
+    project_id, check_id = item["project_id"], uuid.uuid4().hex
+    base = f"dept/{project_id}/_build/"
+    files.s3().put_object(Bucket=files.bucket(), Key=base + "check.zip", Body=_source_zip(item))
+    env = {
+        "MODE": "check", "PROJECT_ID": project_id, "CHECK_ID": check_id, "RESULT_BUCKET": files.bucket(),
+        "RESULT_KEY": f"{base}check-{check_id}.json", "SRC_S3": f"s3://{files.bucket()}/{base}check.zip",
+    }
+    # 先に「動かしている」と書いておく（結果のほうが先に届いて、上書きしてしまわないように）
+    dp.update_fields(project_id, {"check": {"id": check_id, "state": "running", "started_at": _now(), "log": ""}})
+    try:
+        boto3.client("codebuild", region_name=config.REGION).start_build(
+            projectName=BUILD_PROJECT, buildspecOverride=CHECK_BUILDSPEC, timeoutInMinutesOverride=10,
+            environmentVariablesOverride=[{"name": k, "value": v, "type": "PLAINTEXT"} for k, v in env.items()])
+    except Exception:
+        dp.update_fields(project_id, {"check": {}})
+        raise
+
+
+def handle_check(item, env, build_status):
+    """途中のテストが終わったとき。結果を書いて、作業の続きを頼む"""
+    from dept_work import kick
+    project_id = item["project_id"]
+    check = dict(item.get("check") or {})
+    if check.get("id") != env.get("CHECK_ID") or check.get("state") != "running":
+        return {"skipped": True}  # 古いテストの結果
+    try:
+        obj = files.s3().get_object(Bucket=files.bucket(), Key=f"dept/{project_id}/_build/check-{check['id']}.json")
+        result = json.loads(obj["Body"].read())
+        files.s3().delete_object(Bucket=files.bucket(), Key=f"dept/{project_id}/_build/check-{check['id']}.json")
+    except Exception:
+        result = {"error": f"CodeBuild が最後まで動きませんでした：{build_status}"}
+    if result.get("tests") in ("passed", "failed"):
+        check.update({"state": result["tests"], "log": str(result.get("log", ""))[-8000:]})
+    else:
+        check.update({"state": "error", "log": str(result.get("error") or "結果がありません")[-1000:]})
+    check["finished_at"] = _now()
+    dp.update_fields(project_id, {"check": check})
+    if check["state"] == "failed":
+        tail = [x for x in check["log"].splitlines() if x.startswith(("FAILED", "ERROR", "点検："))][-8:]
+        dp.append_history(project_id, "m06", "白石 凛", "テストが通りませんでした。原因を調べて直します。\n" + "\n".join(tail))
+    if item["status"] == "進行中":
+        kick(project_id)
+    return {"check": check["state"]}
+
+
 def handle_build(event):
     """CodeBuild が終わったとき（EventBridge から）。結果を案件に書いてメールで知らせる"""
     detail = event.get("detail", {})
@@ -116,6 +181,8 @@ def handle_build(event):
     item = dp.get(project_id) if project_id else None
     if not item:
         return {"skipped": True}
+    if mode == "check":
+        return handle_check(item, env, detail.get("build-status", ""))
     try:
         obj = files.s3().get_object(Bucket=files.bucket(), Key=f"dept/{project_id}/_build/result.json")
         result = json.loads(obj["Body"].read())
@@ -171,7 +238,7 @@ def handle_build(event):
 
 
 def fix_from_tests(project_id):
-    """テストかデプロイが失敗したとき、白石さんにログを読んで直してもらう（直したら、もう一度レビューして完成に戻る）"""
+    """テストかデプロイが失敗したとき、白石さんにログを読んで直してもらう（直したら、テストとレビューを通して完成に戻る）"""
     from dept_work import kick, start_implementation
     item = dp.get(project_id)
     deploy = dict((item or {}).get("deploy") or {})
@@ -180,12 +247,10 @@ def fix_from_tests(project_id):
     rw = dict(item.get("rework") or {})
     if deploy["state"] == "failed":
         # デプロイの失敗は、ほとんどが設計図（template.yaml）の誤り
-        paths = [p for p in ("template.yaml",) if p in (item.get("artifacts") or {})]
         feedback = ("AWS へのデプロイ（sam deploy）が、次のように失敗しました。template.yaml の誤りを直してください。"
                     "プロパティの名前・値の形・必須の項目を、AWS の CloudFormation / SAM の仕様どおりにすること。\n"
                     + deploy.get("log", ""))
     else:
-        paths = files_in_log(item, deploy.get("log", ""))
         feedback = ("CodeBuild でテストを動かしたら、次のように失敗しました。テストかコードの誤りを直してください。"
                     "コードが正しくテストが間違っているなら、テストのほうを直してください。\n" + deploy.get("log", ""))
     was = deploy["state"]
@@ -194,25 +259,8 @@ def fix_from_tests(project_id):
     dp.update_fields(project_id, {"status": "進行中", "rework": rw, "deploy": deploy, "finish_step": "report"})
     dp.append_history(project_id, "", "部長", "テストが通るように直してください。" if was == "tests_failed"
                       else "デプロイが通るように、template.yaml を直してください。")
-    start_implementation(project_id, paths, "fix", feedback[-4000:])
+    start_implementation(project_id, [], "fix", feedback)
     kick(project_id)
-
-
-def files_in_log(item, log):
-    """エラーのログに名前が出てくるファイルだけを選ぶ（関係ないファイルまで直して料金がかさまないように）"""
-    candidates = [p for p in sorted(item.get("artifacts") or {})
-                  if not p.startswith(("drafts/", "docs/")) and p != "README.md"]
-    found = [p for p in candidates if p in log]
-    for p in candidates:  # 「app.py」のように、ファイル名だけで出てくることもある
-        name = p.rsplit("/", 1)[-1]
-        if p not in found and re.search(r"(?<![\w./-])" + re.escape(name) + r"\b", log):
-            found.append(p)
-    if not found:
-        found = [p for p in ("tests/test_app.py", "backend/app.py") if p in candidates]
-    # テストが落ちたときは、本体のほうに誤りがあることもある（直す所がなければ「OK」と返すので、料金は小さい）
-    if any(p.startswith("tests/") for p in found) and "backend/app.py" in candidates and "backend/app.py" not in found:
-        found.append("backend/app.py")
-    return found
 
 
 def public(item):

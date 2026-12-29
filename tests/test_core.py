@@ -291,25 +291,281 @@ def test_build_script_writes_missing_requirements(tmp_path, monkeypatch):
 
 # ---- 料金を下げる工夫 ----
 
-def test_finished_code_keeps_draft_when_ok():
-    import dept_work as dw
-    assert dw.finished_code("OK", "draft\n") == "draft\n"
-    assert dw.finished_code("問題ありません", "draft\n") == "draft\n"
-    assert dw.finished_code("直しました\n```python\nfixed()\n```", "draft\n") == "fixed()\n"
-
-
-def test_fix_only_files_in_log():
-    import dept_deploy as dd
-    item = {"artifacts": {p: {} for p in ["backend/app.py", "backend/static/index.html", "template.yaml",
-                                           "tests/test_app.py", "README.md", "drafts/backend/app.py"]}}
-    assert dd.files_in_log(item, "template.yaml: Unknown property") == ["template.yaml"]
-    assert dd.files_in_log(item, "FAILED test_app.py::test_x") == ["tests/test_app.py", "backend/app.py"]
-
-
 def test_meetings_use_cheap_model():
     import dept_talk as dt
     assert dt._talk_model({"model_id": "jp.anthropic.claude-sonnet-4-6"}) == dt.CHEAP_MODEL
     assert dt._talk_model({"model_id": "qwen.qwen3-coder-480b-a35b-v1:0"}).startswith("qwen.")
+
+
+# ---- AIデジタル部：白石さんが1人で書き、テストを動かして直す ----
+
+GOOD_APP = """import json
+import os
+import boto3
+TABLE = os.environ["TABLE_NAME"]
+table = boto3.resource("dynamodb").Table(TABLE)
+
+
+def lambda_handler(event, context):
+    path = event["rawPath"]
+    if path == "/":
+        return {"statusCode": 200, "body": "<html><meta name='viewport' content='x'><script src='app.js'></script></html>"}
+    if path == "/app.js":
+        return {"statusCode": 200, "body": "let a = 1;"}
+    return {"statusCode": 404, "body": json.dumps({})}
+"""
+GOOD_TEST = """import os
+os.environ["TABLE_NAME"] = "t"
+import app
+
+
+def test_top():
+    assert app.lambda_handler({"rawPath": "/"}, None)["statusCode"] == 200
+"""
+TEMPLATE = """AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Fn:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Environment:
+        Variables:
+          TABLE_NAME: x
+"""
+
+
+def _file(path, body):
+    return f"<<<FILE {path}>>>\n{body}<<<END>>>\n"
+
+
+def _load_build_script(app_dir):
+    import importlib.util
+
+    import dept_deploy as dd
+    spec = importlib.util.spec_from_file_location("nai_build_check", dd.SCRIPT_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.APP = str(app_dir)
+    return mod
+
+
+def _write_app(root, files):
+    for path, body in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(body, encoding="utf-8")
+
+
+def test_split_files_drops_unfinished():
+    import dept_work as dw
+    text = ("説明\n" + _file("backend/app.py", "a = 1\n") + _file("b.js", "```js\nlet b;\n```\n")
+            + "<<<FILE c.css>>>\nbody {")
+    assert dw.split_files(text) == {"backend/app.py": "a = 1\n", "b.js": "let b;\n"}
+    assert dw.outside_files(text) == "説明"
+    assert not dw.writable("../x.py", {"../x.py"}) and not dw.writable("docs/design.md", {"backend/app.py"})
+
+
+def test_check_runs_real_tests(tmp_path, monkeypatch):
+    monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/secret")
+    good = {"backend/app.py": GOOD_APP, "tests/test_app.py": GOOD_TEST, "template.yaml": TEMPLATE}
+    _write_app(tmp_path, good)
+    mod = _load_build_script(tmp_path)
+    assert "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI" not in mod.test_env()  # 本物の権限を渡さない
+    mod.check()
+    assert mod.result["tests"] == "passed", mod.result["log"]
+    # テストは通るのに、画面のファイルを返し忘れている場合も見つける
+    _write_app(tmp_path, {"backend/app.py": GOOD_APP.replace('"/app.js"', '"/other.js"').replace("name='viewport'", "")})
+    mod.check()
+    assert mod.result["tests"] == "failed"
+    assert "app.js を backend/app.py が返しません" in mod.result["log"] and "viewport" in mod.result["log"]
+
+
+def test_check_without_tests_fails(tmp_path):
+    _write_app(tmp_path, {"backend/app.py": GOOD_APP, "template.yaml": TEMPLATE})
+    mod = _load_build_script(tmp_path)
+    mod.check()
+    assert mod.result["tests"] == "failed" and "tests/test_app.py がありません" in mod.result["log"]
+
+
+class DeptWorld:
+    """AWS と AI の代わり。案件・S3・部員の答えをメモリに持ち、テストだけは本当に動かす"""
+
+    def __init__(self, monkeypatch, tmp_path, answers, plan=("backend/app.py", "template.yaml")):
+        import copy
+        import json
+        import types
+
+        import dept
+        import dept_deploy as dd
+        import dept_projects as dp
+        import dept_talk
+        import dept_work as dw
+        self.dw, self.dd, self.tmp, self.answers, self.prompts = dw, dd, tmp_path, list(answers), []
+        self.s3 = {"docs/requirements.md": "要件", "docs/design.md": "設計"}
+        self.item = {"project_id": "p" * 32, "title": "t", "request": "r", "users": "自分だけ", "budget_jpy": 1000,
+                     "status": "進行中", "stage": "実装", "impl_mode": "draft", "kickoff_done": True, "history": [],
+                     "impl_queue": [*plan, dw.TEST_PATH], "plan": [{"path": p, "owner": "back", "purpose": ""} for p in plan],
+                     "artifacts": {"docs/requirements.md": {}, "docs/design.md": {}}}
+        self.builds, self.kicked = [], 0
+
+        monkeypatch.setattr(dp, "get", lambda pid: copy.deepcopy(self.item))
+        monkeypatch.setattr(dp, "update_fields", lambda pid, f: self.item.update(copy.deepcopy(f)))
+        monkeypatch.setattr(dp, "append_history",
+                            lambda pid, mid, name, text: self.item["history"].append({"name": name, "text": text}))
+        monkeypatch.setattr(dp, "add_cost_atomic", lambda *a: "")
+        monkeypatch.setattr(dp, "notify", lambda *a: True)
+        monkeypatch.setattr(dept, "get_members", lambda: copy.deepcopy(dept.DEFAULT_MEMBERS))
+        monkeypatch.setattr(dept_talk, "lessons_text", lambda: "")
+        monkeypatch.setattr(dept_talk, "project_minutes", lambda pid, kind: "")
+        monkeypatch.setattr(dw.store, "add_monthly_usage", lambda c: 0)
+        monkeypatch.setattr(dw, "read_artifact", lambda pid, path: self.s3[path])
+
+        def save(item, path, text, stage, by):
+            self.s3[path] = text
+            self.item["artifacts"][path] = {"stage": stage, "by": by}
+        monkeypatch.setattr(dw, "save_artifact", save)
+
+        def kick(pid):
+            self.kicked += 1
+        monkeypatch.setattr(dw, "kick", kick)
+
+        def converse(**kw):
+            self.prompts.append(kw["messages"][0]["content"][-1]["text"])
+            text = self.answers.pop(0)
+            text, reason = text if isinstance(text, tuple) else (text, "end_turn")
+            return {"output": {"message": {"content": [{"text": text}]}}, "usage": {}, "stopReason": reason}
+        monkeypatch.setattr(dw, "bedrock", lambda: types.SimpleNamespace(converse=converse))
+
+        objects = {}
+
+        class S3:
+            def put_object(self, Bucket, Key, Body):
+                objects[Key] = Body
+
+            def get_object(self, Bucket, Key):
+                import io
+                return {"Body": io.BytesIO(objects[Key])}
+
+            def delete_object(self, Bucket, Key):
+                objects.pop(Key, None)
+        self.objects = objects
+        monkeypatch.setattr(dd.files, "s3", S3)
+        monkeypatch.setattr(dd.files, "bucket", lambda: "b")
+
+        class CodeBuild:
+            def start_build(_, **kw):
+                self.builds.append(kw)
+                return {"build": {"id": "x"}}
+        monkeypatch.setattr(dd.boto3, "client", lambda name, **kw: CodeBuild())
+        self.json = json
+
+    def finish_build(self):
+        """CodeBuild の代わりに、渡された zip を本当に動かして、終わりの知らせを送る"""
+        import io
+        import shutil
+        import zipfile
+        env = {e["name"]: e["value"] for e in self.builds[-1]["environmentVariablesOverride"]}
+        shutil.rmtree(self.tmp / "app", ignore_errors=True)
+        with zipfile.ZipFile(io.BytesIO(self.objects[env["SRC_S3"].split("/", 3)[3]])) as z:
+            z.extractall(self.tmp)
+        mod = _load_build_script(self.tmp / "app")
+        mod.check()
+        self.objects[env["RESULT_KEY"]] = self.json.dumps(mod.result).encode()
+        event = {"source": "aws.codebuild", "detail": {"build-status": "SUCCEEDED", "additional-information": {
+            "environment": {"environment-variables": self.builds[-1]["environmentVariablesOverride"]}}}}
+        return self.dw.lambda_handler(event, None)
+
+    def run(self):
+        return self.dw.run(self.item["project_id"], None)
+
+
+REVIEW_OK = '問題なし\n```json\n{"verdict": "pass", "fix": []}\n```'
+
+
+def _stop_at_finish(monkeypatch, world):
+    monkeypatch.setattr(world.dw, "do_finish", lambda item: world.item.update(status="完了"))
+
+
+def test_flow_fixes_until_tests_pass(monkeypatch, tmp_path):
+    bad = GOOD_APP.replace('"statusCode": 200, "body": "<html>', '"statusCode": 500, "body": "<html>')
+    w = DeptWorld(monkeypatch, tmp_path, [
+        (_file("backend/app.py", bad) + _file("template.yaml", TEMPLATE) + "<<<FILE tests/test_app.py>>>\nimport", "max_tokens"),
+        _file("tests/test_app.py", GOOD_TEST),
+        _file("backend/app.py", GOOD_APP) + _file("docs/design.md", "書きかえ") + "---部長への報告---\n直しました",
+        REVIEW_OK,
+    ])
+    _stop_at_finish(monkeypatch, w)
+    assert w.run() is False  # テストを動かしている間は待つ
+    assert w.item["stage"] == "テスト" and w.item["check"]["state"] == "running" and len(w.builds) == 1
+    assert w.run() is False and len(w.builds) == 1  # 待っている間に起こされても、二重に動かさない
+    assert w.finish_build() == {"check": "failed"} and w.kicked == 1
+    w.run()
+    assert "assert 500 == 200" in w.prompts[2]  # 実際のエラーを読んで直している
+    assert w.s3["docs/design.md"] == "設計"  # 設計書は書き換えさせない
+    assert len(w.builds) == 2 and w.item["test_tries"] == 1
+    assert w.finish_build() == {"check": "passed"}
+    assert w.finish_build() == {"skipped": True}  # 同じ知らせが2回届いても進めない
+    w.run()
+    assert w.item["status"] == "完了" and not w.answers
+
+
+def test_flow_stops_when_tests_never_pass(monkeypatch, tmp_path):
+    bad_test = GOOD_TEST.replace("== 200", "== 999")
+    first = _file("backend/app.py", GOOD_APP) + _file("template.yaml", TEMPLATE) + _file("tests/test_app.py", bad_test)
+    w = DeptWorld(monkeypatch, tmp_path, [first] + [_file("tests/test_app.py", bad_test)] * 4)
+    for _ in range(5):
+        w.run()
+        w.finish_build()
+    w.run()
+    assert (w.item["status"], w.item["pause_reason"], len(w.builds)) == ("一時停止", "tests", 5)
+    w.dw.resume(w.item["project_id"])
+    assert w.item["status"] == "進行中" and w.item["test_tries"] == 0 and w.item["check"]["state"] == "failed"
+    w.item.update(status="一時停止", pause_reason="tests")
+    w.dw.finish_anyway(w.item["project_id"])
+    assert w.item["stage"] == "完成"
+
+
+def test_review_without_verdict_is_not_pass(monkeypatch, tmp_path):
+    w = DeptWorld(monkeypatch, tmp_path, ["判定を書き忘れました", "また忘れました"])
+    w.item.update(stage="レビュー")
+    w.run()
+    assert w.item["status"] == "一時停止" and w.item["stage"] == "レビュー"
+
+
+def test_review_fail_goes_back_through_tests(monkeypatch, tmp_path):
+    fail = '```json\n{"verdict": "fail", "fix": [{"path": "backend/app.py", "problem": "範囲の確認がない"}]}\n```'
+    w = DeptWorld(monkeypatch, tmp_path, [fail, _file("backend/app.py", GOOD_APP), REVIEW_OK])
+    _stop_at_finish(monkeypatch, w)
+    w.s3.update({"backend/app.py": "x = 1\n", "template.yaml": TEMPLATE, "tests/test_app.py": GOOD_TEST})
+    w.item["artifacts"].update({"backend/app.py": {}, "template.yaml": {}, "tests/test_app.py": {}})
+    w.item.update(stage="レビュー")
+    w.run()
+    assert "範囲の確認がない" in w.prompts[1] and w.item["stage"] == "テスト"
+    w.finish_build()
+    w.run()
+    assert w.item["status"] == "完了" and w.item["rework"]["実装"] == 1
+
+
+def test_failed_start_can_be_resumed(monkeypatch, tmp_path):
+    w = DeptWorld(monkeypatch, tmp_path, [])
+    w.item.update(stage="テスト", check={})
+
+    class Broken:
+        def start_build(self, **kw):
+            raise RuntimeError("AccessDenied")
+    monkeypatch.setattr(w.dd.boto3, "client", lambda name, **kw: Broken())
+    with pytest.raises(RuntimeError):
+        w.run()
+    assert w.item["check"] == {}
+
+
+def test_old_member_role_is_updated():
+    import dept
+    merged = dept._merge_defaults([{"id": "m06", "role": "実装の仕上げ", "name": "凛さん"}])
+    m = next(x for x in merged if x["id"] == "m06")
+    assert m["role"] == "実装とテスト" and m["role"] in dept.ROLE_DUTIES and m["name"] == "凛さん"
 
 
 # ---- AIデジタル部：対決 ----

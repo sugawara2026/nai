@@ -3,8 +3,9 @@
 裏で動く Lambda（nai-dept-worker）が、案件を1段階ずつ進める。
 - 1回の起動で、時間（Lambda の上限 15分）に余裕がある間だけ作業し、続きがあれば自分をもう一度起動する
 - 要件定義・設計が終わったら「承認待ち」で止まり、部長の承認を待つ（メールで知らせる）
-- 実装は1ファイルずつ：日向・鉄（Qwen）が下書き → 白石（Claude）が仕上げ。インフラ（template.yaml）は大地が書く
-- レビューで問題があれば実装に差し戻す（2回まで）。超えたら止めて部長に相談する
+- 実装は白石が1人で、全部のファイルとテストをまとめて書く（分担すると、コードとテストが食い違いやすいため）
+- 書いたら CodeBuild で実際にテストを動かし（dept_deploy.start_check）、通るまで白石が直す（MAX_TEST_FIX 回まで）
+- テストが通ってから氷室がレビューする。問題があれば実装に差し戻す（2回まで）。超えたら止めて部長に相談する
 - 成果物は S3 の dept/<案件ID>/<ファイル名> に置く
 - D4：実装の前にキックオフ会議、完成の前に振り返り会議を開く（dept_talk.py）。
   部員への指示には「部の覚えておくこと」と、キックオフ会議の議事録（部長が直していれば直したもの）を入れる
@@ -34,6 +35,10 @@ WORKER_NAME = os.environ.get("NAI_DEPT_WORKER", "")
 MAX_FILES = 10
 MAX_CONTEXT_CHARS = 60_000   # 部員に渡す資料（コードなど）の長さの上限
 SAFE_MARGIN_MS = 5 * 60 * 1000  # 次の作業を始めるのに必要な残り時間（5分）
+LONG_MARGIN_MS = 11 * 60 * 1000  # コードをまとめて書く作業（実装・テストの直し）に必要な残り時間（11分）
+TEST_PATH = "tests/test_app.py"
+MAX_TEST_FIX = 4             # テストが通らないとき、続けて直す回数の上限
+CHECK_STALE = timedelta(minutes=40)  # テストの結果がこれより長く届かなければ、動かし直す
 
 SMALL_APP_RULES = """# この部で作るアプリの決まり（小さなアプリ）
 - 画面は4枚まで。ファイルは全部で10個まで
@@ -58,7 +63,8 @@ def bedrock():
     global _bedrock
     if _bedrock is None:
         _bedrock = boto3.client("bedrock-runtime", region_name=config.REGION,
-                                config=Config(read_timeout=840, connect_timeout=10, retries={"max_attempts": 2}))
+                                config=Config(read_timeout=840, connect_timeout=10, retries={"max_attempts": 2},
+                                              tcp_keepalive=True))
     return _bedrock
 
 
@@ -111,7 +117,10 @@ def run(project_id, context):
         item = dp.get(project_id)
         if not item or item["status"] != "進行中":
             return False
-        if _time_left_ms(context) < SAFE_MARGIN_MS:
+        if waiting_check(item):  # テストを動かしている間は待つ（終わると handle_build が起こしてくれる）
+            return False
+        need = LONG_MARGIN_MS if item["stage"] in ("実装", "テスト") else SAFE_MARGIN_MS
+        if _time_left_ms(context) < need:
             return True
         step(item)
 
@@ -157,7 +166,14 @@ def _notify(project_id, subject, text):
 
 
 def ask(item, member, prompt, max_tokens=4000, images=None, part=""):
-    """部員（のモデル）に作業を頼む。料金は案件と今月の使用料（part があれば内訳）に足す。(文章, 止まったか) を返す"""
+    """部員（のモデル）に作業を頼む。(文章, 止まったか) を返す"""
+    text, stopped, _ = ask_full(item, member, prompt, max_tokens, images, part)
+    return text, stopped
+
+
+def ask_full(item, member, prompt, max_tokens=4000, images=None, part=""):
+    """部員（のモデル）に作業を頼む。料金は案件と今月の使用料（part があれば内訳）に足す。
+    (文章, 止まったか, 長さの上限で途中で切れたか) を返す"""
     model = config.find_model(member["model_id"]) or config.find_model(config.DEFAULT_MODEL_ID)
     system = (
         f"あなたは AIデジタル部の {member['name']}（担当：{member['role']}）です。性格：{member['personality']}\n"
@@ -184,7 +200,7 @@ def ask(item, member, prompt, max_tokens=4000, images=None, part=""):
     stopped = bool(msg) and "止めました" in msg
     if msg:
         _notify(item["project_id"], "budget", msg)
-    return text, stopped
+    return text, stopped, res.get("stopReason") == "max_tokens"
 
 
 REPORT_MARK = "---部長への報告---"
@@ -381,7 +397,7 @@ def _wait_approval(item, stage):
 
 
 def start_implementation(project_id, queue, mode, feedback=""):
-    dp.update_fields(project_id, {"stage": "実装", "impl_queue": queue, "impl_mode": mode,
+    dp.update_fields(project_id, {"stage": "実装", "impl_queue": queue, "impl_mode": mode, "impl_empty": 0, "fix_more": 0,
                                   "review_feedback": feedback, "working_member": ""})
 
 
@@ -402,97 +418,168 @@ def _meeting(item, kind, material):
     return bool(msg) and "止めました" in msg
 
 
+def code_limits(member):
+    """白石さんのモデルに合わせた（1回に書ける長さ, 一度に読ませる資料の文字数）"""
+    if "anthropic.claude" in member["model_id"]:
+        return 24_000, 120_000
+    return 8_000, MAX_CONTEXT_CHARS
+
+
+FILE_RE = re.compile(r"^<<<FILE[ \t]+([^\n>]+?)[ \t]*>>>[ \t]*\n(.*?)^<<<END>>>[ \t]*$", re.S | re.M)
+FILE_RULE = (
+    "ファイルは、1つずつ次の形で書いてください。中身は省略せず、完全に書くこと（「以下同じ」などは禁止）。\n"
+    "<<<FILE backend/app.py>>>\n（このファイルの完全な中身）\n<<<END>>>\n")
+TEST_RULES = (
+    f"# テスト（{TEST_PATH}）の決まり\n"
+    "- pytest で書く。PYTHONPATH に backend が入っているので、`import app` で backend/app.py を読み込む\n"
+    "- 環境変数（表の名前など）は、import の前に os.environ に入れておく\n"
+    "- AWS には本当にはつながない。boto3 の呼び出しは unittest.mock で置き換える\n"
+    "- 正常な入力だけでなく、空・長すぎる・範囲外・おかしな形（null や配列）の入力と、保存に失敗したときも試す\n")
+QUALITY_RULES = (
+    "# 画面の決まり\n"
+    "- index.html に viewport の meta を入れ、スマホ（幅 390px）でもはみ出さず、小さくならずに使えるようにする\n"
+    "- index.html が読み込む JS・CSS は、backend/app.py が必ず返せるようにする\n"
+    "- 途中の操作（リセット・連打・通信中・タイマーの待ち時間）で、前の処理が新しい画面に影響しないようにする\n"
+    "- サーバーから届いた値は innerHTML に入れず、textContent で表示する\n")
+
+
+def split_files(text):
+    """答えから {パス: 中身} を取り出す。最後まで書けているファイルだけを返す（途中で切れたものは入らない）"""
+    out = {}
+    for path, body in FILE_RE.findall(text):
+        path = path.strip().strip("`").lstrip("/")
+        fenced = re.fullmatch(r"\s*```[^\n`]*\n(.*?)\n?```\s*", body, re.S)
+        if fenced:
+            body = fenced.group(1)
+        out[path] = body.strip("\n") + "\n"
+    return out
+
+
+def outside_files(text):
+    """ファイルの中身を除いた、説明と報告の部分"""
+    return re.sub(r"^<<<FILE .*", "", FILE_RE.sub("", text), flags=re.S | re.M).strip()
+
+
+def writable(path, allowed):
+    """白石さんが書いてよいファイルか（案件のファイル・テスト・部品の一覧だけ）"""
+    return ".." not in path and (path in allowed or path in (TEST_PATH, "backend/requirements.txt"))
+
+
 def do_implementation_unit(item):
-    """実装を1ファイル分だけ進める（最初にキックオフ会議）"""
+    """実装：キックオフ会議 → 対決（あれば） → 白石さんが残り全部とテストをまとめて書く"""
+    if item.get("impl_mode") == "fix":
+        do_fix(item, item.get("review_feedback", ""), "直しておきました。もう一度テストを動かします。")
+        return
+    pid = item["project_id"]
     if item.get("impl_mode") == "draft" and not item.get("kickoff_done"):
-        _meeting(item, "kickoff", read_artifact(item["project_id"], "docs/design.md"))
-        dp.update_fields(item["project_id"], {"kickoff_done": True})
+        _meeting(item, "kickoff", read_artifact(pid, "docs/design.md"))
+        dp.update_fields(pid, {"kickoff_done": True})
         return
     if item.get("pending_battle") and item["pending_battle"].get("choice"):  # D6：判定が出た対決の続き
         dept_battle.finish(item)
         return
     queue = list(item.get("impl_queue") or [])
+    arts = item.get("artifacts") or {}
+    if TEST_PATH not in arts and TEST_PATH not in queue:
+        queue.append(TEST_PATH)
+    rin = _member("m06")
     if not queue:
-        rin = _member("m06")
-        first = item.get("impl_mode") == "draft"
-        dp.append_history(item["project_id"], rin["id"], rin["name"],
-                          "実装、ひととおり仕上げました。テストに回します。" if first
-                          else "指摘された所、直しておきました。もう一度レビューをお願いします。")
-        _advance(item, "テスト" if first else "レビュー")
+        dp.append_history(pid, rin["id"], rin["name"], "実装、全部書き終わりました。テストを動かして確かめます。")
+        _go_test(pid)
         return
-    path = queue[0]
     plan = {f["path"]: f for f in item.get("plan", [])}
-    f = plan.get(path, {"path": path, "owner": "infra" if path.endswith((".yaml", ".yml")) else "back", "purpose": ""})
-    fixing = item.get("impl_mode") == "fix"
-    base = impl_context(item, path, f["owner"], item.get("review_feedback", "") if fixing else "")
-    part = "修正" if fixing else "実装"
-    stopped = False
-    if not fixing and path in (item.get("battle_files") or []):
-        dept_battle.run(item, path, f, base)  # D6：2つのモデルで書き比べて、部長の判定を待つ
-        return
-    if fixing:
-        # 差し戻し・テストやデプロイの失敗：白石が、指摘されたファイルだけを直す
-        rin = _member("m06")
-        _working(item, rin, f"{path} を直しています")
-        current = read_artifact(item["project_id"], path) if path in (item.get("artifacts") or {}) else ""
-        prompt = (base + f"# 指摘された問題\n{item.get('review_feedback', '')}\n\n"
-                  f"# 直すファイル：{path}\n```\n{current}\n```\n\n"
-                  "このファイルに直す所がなければ、1行目に「OK」とだけ書いてください。"
-                  "直す所があれば、直したこのファイルの完全な中身を1つのコードブロックで書いてください。" + REPORT_RULE)
-        text, stopped = ask(item, rin, prompt, max_tokens=8000, part=part)
-        body, report = split_report(text)
-        fixed = finished_code(body, current)
-        if fixed != current:
-            save_artifact(item, path, fixed, "実装", rin["id"])
-        if report:
-            dp.append_history(item["project_id"], rin["id"], rin["name"], f"{path}：{report}")
-    elif f["owner"] == "infra":
-        mamoru = _member("m07")
-        _working(item, mamoru, f"{path} を書いています")
-        prompt = (base + f"# 書くファイル：{path}（{f['purpose']}）\n"
-                  "AWS SAM のテンプレートを、権限は最小限・料金は安く書いてください。"
-                  "このファイルの完全な中身を1つのコードブロックで書いてください。" + REPORT_RULE)
-        text, stopped = ask(item, mamoru, prompt, max_tokens=6000, part=part)
-        body, report = split_report(text)
-        save_artifact(item, path, code_block(body), "実装", mamoru["id"])
-        if report:
-            dp.append_history(item["project_id"], mamoru["id"], mamoru["name"], f"{path}：{report}")
-    else:
-        # 下書き（Qwen）→ 点検（Claude）。直す所があるときだけ、白石が書き直す
-        drafter = _member("m04" if f["owner"] == "front" else "m05")
-        _working(item, drafter, f"{path} の下書きを書いています")
-        prompt = (base + f"# 書くファイル：{path}（{f['purpose']}）\n"
-                  "このファイルの完全な中身を1つのコードブロックで書いてください。説明は短く。" + REPORT_RULE)
-        text, stopped = ask(item, drafter, prompt, max_tokens=8000, part=part)
-        body, report = split_report(text)
-        draft = code_block(body)
-        save_artifact(item, "drafts/" + path, draft, "実装", drafter["id"])
-        if report:
-            dp.append_history(item["project_id"], drafter["id"], drafter["name"], f"{path}：{report}")
-        if not stopped:
-            rin = _member("m06")
-            _working(item, rin, f"{path} を点検しています")
-            prompt = (base + f"# 点検するファイル：{path}（{f['purpose']}）\n"
-                      f"# {drafter['name']}さんの下書き\n```\n{draft}\n```\n\n"
-                      "下書きを点検してください。動かない誤り・抜け・危ない書き方がなければ、1行目に「OK」とだけ書いてください"
-                      "（細かい好みの違いでは直さない）。直す所があるときだけ、完成版の完全な中身を1つのコードブロックで書いてください。"
-                      + REPORT_RULE)
-            text, stopped = ask(item, rin, prompt, max_tokens=8000, part=part)
-            body, report = split_report(text)
-            final = finished_code(body, draft)
-            save_artifact(item, path, final, "実装", rin["id"] if final != draft else drafter["id"])
-            note = report or ("下書きのままで大丈夫でした。" if final == draft else "直しておきました。")
-            dp.append_history(item["project_id"], rin["id"], rin["name"],
-                              f"{path}：{note}" + ("（下書きをそのまま採用）" if final == draft else ""))
-    if not stopped:
-        dp.update_fields(item["project_id"], {"impl_queue": queue[1:]})
+    for path in queue:  # D6：対決のファイルを先に済ませる（2つのモデルで書き比べて、部長の判定を待つ）
+        if path in (item.get("battle_files") or []):
+            f = plan.get(path, {"path": path, "owner": "back", "purpose": ""})
+            dept_battle.run(item, path, f, impl_context(item, path, f["owner"]))
+            return
+    _working(item, rin, f"コードとテストを書いています（残り{len(queue)}ファイル）")
+    max_tokens, limit = code_limits(rin)
+    todo = "\n".join(f"- {q}（{plan.get(q, {}).get('purpose', '') or 'pytest のテスト'}）" for q in queue)
+    prompt = (
+        whole_context(item, limit) + TEST_RULES + "\n" + QUALITY_RULES + "\n"
+        f"# これから書くファイル\n{todo}\n\n"
+        "上のファイルを、あなた1人で全部、上から順に書いてください。"
+        "「今あるファイル」は書き直さず、それに合わせてください。ファイルどうしの名前・項目・URL を必ずそろえること。\n"
+        + FILE_RULE + REPORT_RULE)
+    text, stopped, cut = ask_full(item, rin, prompt, max_tokens=max_tokens, part="実装")
+    written = {p: c for p, c in split_files(text).items() if p in queue}
+    for path, code in written.items():
+        save_artifact(item, path, code, "テスト" if path == TEST_PATH else "実装", rin["id"])
+    rest = [q for q in queue if q not in written]
+    empty = 0 if written else int(item.get("impl_empty", 0)) + 1
+    dp.update_fields(pid, {"impl_queue": rest, "impl_empty": empty})
+    report = split_report(outside_files(text))[1]
+    note = "書いたファイル：" + "、".join(written) if written else "ファイルを1つも書き終えられませんでした。"
+    if rest and written:
+        note += f"\n残り{len(rest)}ファイルを続けて書きます。" + ("（長いので、分けて書いています）" if cut else "")
+    dp.append_history(pid, rin["id"], rin["name"], (report + "\n" if report else "") + note)
+    if empty >= 2 and not stopped:
+        _pause(item, "error", "白石さんの答えからコードを読み取れませんでした（ファイルが長すぎるか、書き方が違います）。"
+               "「使うモデル」を見直すか、指示を足して「再開」を押してください。")
 
 
-def finished_code(body, fallback):
-    """点検の答えから、完成版のコードを取り出す。「OK」やコードブロックなしなら、元のままにする"""
-    if re.search(r"```[^\n`]*\n.*?```", body, re.S):
-        return code_block(body)
-    return fallback
+def _go_test(pid):
+    """テストの段階へ。数え直して、最初から動かす"""
+    dp.update_fields(pid, {"stage": "テスト", "working_member": "", "impl_queue": [], "impl_empty": 0, "fix_more": 0,
+                           "test_tries": 0, "check": {}})
+
+
+def _pause(item, reason, text):
+    dp.update_fields(item["project_id"], {"status": "一時停止", "pause_reason": reason, "working_member": ""})
+    dp.append_history(item["project_id"], "m01", "真田 誠一", text)
+    _notify(item["project_id"], reason, text)
+
+
+def whole_context(item, limit):
+    """白石さんに渡す資料：要件・設計・指示・今あるコードを、全部まとめて"""
+    pid = item["project_id"]
+    kickoff = dept_talk.project_minutes(pid, "kickoff")
+    code = code_bundle(item, limit)
+    return (f"# 要件定義書\n{read_artifact(pid, 'docs/requirements.md')}\n\n"
+            f"# 設計書\n{read_artifact(pid, 'docs/design.md')}\n\n# 部長からのコメント・指示\n{boss_notes(item)}\n\n"
+            + (f"# キックオフ会議の議事録（要点）\n{kickoff[:2000]}\n\n" if kickoff else "")
+            + (f"# 今あるファイル\n{code}\n\n" if code else ""))
+
+
+def do_fix(item, feedback, done_text, test_log=False):
+    """白石さんが全部のファイルを見渡して直す（レビューの指摘・テストやデプロイの失敗）。直したファイルの一覧を返す"""
+    pid = item["project_id"]
+    rin = _member("m06")
+    _working(item, rin, "失敗を調べて、直しています" if test_log else "指摘された所を直しています")
+    max_tokens, limit = code_limits(rin)
+    prompt = (
+        whole_context(item, limit) + TEST_RULES + "\n" + QUALITY_RULES + "\n"
+        + ("# 実際に動かしたテストの結果（失敗）\n" if test_log else "# 指摘された問題\n") + f"{feedback}\n\n"
+        "原因を突き止めてから直してください。コードとテストを見比べ、間違っているほうを直すこと。"
+        "テストを消したり、確かめる内容を弱めたりして通してはいけません。"
+        "テストのほうを直したときは、なぜテストが間違っていたのかを報告に書いてください。\n"
+        "書くのは、直したファイルだけです。長さが足りなければ、大事なファイルから書いてください。\n" + FILE_RULE + REPORT_RULE)
+    text, stopped, cut = ask_full(item, rin, prompt, max_tokens=max_tokens, part="修正")
+    allowed = {p for p in (item.get("artifacts") or {}) if not p.startswith(("drafts/", "docs/")) and p != "README.md"} \
+        | {f["path"] for f in item.get("plan", [])}
+    changed = []
+    for path, code in split_files(text).items():
+        if writable(path, allowed):
+            save_artifact(item, path, code, "テスト" if path == TEST_PATH else "実装", rin["id"])
+            changed.append(path)
+    report = split_report(outside_files(text))[1]
+    dp.append_history(pid, rin["id"], rin["name"], (report + "\n" if report else "") + (
+        "直したファイル：" + "、".join(changed) if changed else "直したファイルはありません。"))
+    if not test_log:
+        more = int(item.get("fix_more", 0))
+        if cut and changed and more < 2:  # 途中で切れたら、残りを続けて直す
+            dp.update_fields(pid, {"fix_more": more + 1, "review_feedback": feedback
+                                   + f"\n\n（{'、'.join(changed)} は直し終わりました。まだ直していない所だけを続けてください）"})
+            return changed
+        if cut and not changed:
+            if not stopped:
+                _pause(item, "error", "直したコードが長すぎて、途中で切れました。古いコードのまま進めないように止めています。"
+                       "白石さんのモデルを見直すか、指示を足して「再開」を押してください。")
+            return changed
+        dp.append_history(pid, rin["id"], rin["name"], done_text)
+        _go_test(pid)
+    return changed
 
 
 # ファイルの種類ごとに、一緒に読ませる関係のファイル（料金を下げるため、全部は読ませない）
@@ -500,8 +587,8 @@ RELATED = {"front": ["backend/app.py"], "back": ["template.yaml"], "infra": ["ba
 RELATED_LIMIT = 12_000
 
 
-def impl_context(item, path, owner, feedback=""):
-    """実装の部員に渡す資料：設計書・要件の要点・ファイルの一覧・関係するファイルだけ"""
+def impl_context(item, path, owner):
+    """対決で1ファイルだけ書くときの資料：設計書・要件の要点・ファイルの一覧・関係するファイルだけ"""
     pid = item["project_id"]
     arts = item.get("artifacts") or {}
     req = read_artifact(pid, "docs/requirements.md")
@@ -510,10 +597,6 @@ def impl_context(item, path, owner, feedback=""):
     files_list = "\n".join(f"- {f['path']}（{f.get('purpose', '')}）" + ("　※できている" if f["path"] in arts else "")
                            for f in item.get("plan", []))
     related = [p for p in RELATED.get(owner, []) if p != path]
-    if path.startswith("tests/"):
-        related = ["backend/app.py"]
-    related += [p for p in sorted(arts) if p != path and p not in related and not p.startswith(("drafts/", "docs/"))
-                and p in feedback]  # 指摘の中に名前が出てくるファイル
     parts, total = [], 0
     for p in related:
         if p not in arts:
@@ -527,28 +610,47 @@ def impl_context(item, path, owner, feedback=""):
     return (f"# 要件定義書（要点）\n{req[:3000]}\n\n# 設計書\n{design}\n\n# 部長からのコメント・指示\n{boss_notes(item)}\n\n"
             + (f"# キックオフ会議の議事録（要点）\n{kickoff[:2000]}\n\n" if kickoff else "")
             + f"# 作るファイルの一覧\n{files_list}\n\n"
-            + (f"# 関係するファイル\n" + "\n\n".join(parts) + "\n\n" if parts else ""))
+            + ("# 関係するファイル\n" + "\n\n".join(parts) + "\n\n" if parts else ""))
+
+
+def waiting_check(item):
+    """テストを動かしている最中か（結果が長く届かないときは、動かし直すために False を返す）"""
+    check = item.get("check") or {}
+    if item.get("stage") != "テスト" or check.get("state") != "running":
+        return False
+    try:
+        return datetime.now(JST) - datetime.fromisoformat(check["started_at"]) < CHECK_STALE
+    except (KeyError, ValueError):
+        return False
 
 
 def do_test(item):
-    m = _member("m08")
-    _working(item, m, "テストを書いています")
-    prompt = (
-        "設計書とコードを読んで、pytest のテストを書いてください（tests/test_app.py の1ファイル）。\n"
-        "AWS には本当にはつながず、boto3 の呼び出しは unittest.mock で置き換えてください。"
-        "テストは PYTHONPATH に backend を入れて動かすので、`import app` で backend/app.py を読み込んでください。"
-        "環境変数（表の名前など）は、import の前に os.environ に入れておいてください。"
-        "正常な入力だけでなく、空・長すぎる・おかしな形の入力も必ず試してください。\n"
-        "テストの完全な中身を1つのコードブロックで書き、そのあとにテストの観点を箇条書きで書いてください。\n\n"
-        f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# コード\n{code_bundle(item)}"
-        + REPORT_RULE
-    )
-    text, stopped = ask(item, m, prompt, max_tokens=8000)
-    body, report = split_report(text)
-    save_artifact(item, "tests/test_app.py", code_block(body), "テスト", m["id"])
-    dp.append_history(item["project_id"], m["id"], m["name"], (report or "テストを書きました。") + "\n（成果物：tests/test_app.py）")
-    if not stopped:
-        _advance(item, "レビュー")
+    """テスト：CodeBuild で実際に動かす。通らなければ白石さんが直して、また動かす"""
+    import dept_deploy
+    pid = item["project_id"]
+    check = item.get("check") or {}
+    state = check.get("state", "")
+    if state == "passed":
+        dp.append_history(pid, "m06", _member("m06")["name"], "テストが全部通りました。レビューをお願いします。")
+        _advance(item, "レビュー", check={})
+        return
+    if state == "error":
+        dp.update_fields(pid, {"check": {}})
+        _pause(item, "error", f"テストを動かせませんでした（{check.get('log', '')[-300:]}）。時間をおいて「再開」を押してください。")
+        return
+    if state != "failed":  # まだ動かしていない（または、結果が届かなかった）
+        _working(item, _member("m06"), "テストを動かす準備をしています")
+        dept_deploy.start_check(item)
+        return
+    tries = int(item.get("test_tries", 0))
+    if tries >= MAX_TEST_FIX:
+        _pause(item, "tests", f"テストが通るまで{MAX_TEST_FIX}回直しましたが、まだ通りません。作業を止めました。\n"
+               f"最後の結果：\n{check.get('log', '')[-1200:]}\n\n"
+               "指示を書いて「再開」するか、このまま完成にするかを決めてください。")
+        return
+    changed = do_fix(item, check.get("log", ""), "", test_log=True)
+    # 直したら動かし直す。何も直せなかったら、同じ結果を見てもう一度考える（どちらも1回に数える）
+    dp.update_fields(pid, {"test_tries": tries + 1, **({"check": {}} if changed else {})})
 
 
 def do_review(item):
@@ -556,22 +658,34 @@ def do_review(item):
     _working(item, m, "コードを点検しています")
     prompt = (
         "要件定義書・設計書・コード・テストを点検し、レビュー結果（Markdown）を書いてください。\n"
-        "見る点：要件どおりか / 動かない誤り / 鍵や個人情報の漏れ / 危ない書き方（入力の確かめ不足など）/ 権限の付けすぎ / 料金。\n"
+        "テスト（pytest）は、実際に動かして通っています。テストではわからない問題に集中してください。\n"
+        "見る点：要件どおりか / 動かない誤り / 鍵や個人情報の漏れ / 危ない書き方（入力の確かめ不足など）/ 権限の付けすぎ / 料金 / "
+        "テストが甘くないか。\n"
+        "画面は、頭の中で1手ずつ動かして確かめること：途中の操作（リセット・連打・待ち時間中の操作）、エラーのとき、スマホの幅。\n"
         "細かい好みの問題では差し戻さず、動かない・危ない問題があるときだけ差し戻してください。\n"
         "最後に判定を ```json のコードブロックで次の形で書いてください。\n"
         '{"verdict": "pass" または "fail", "fix": [{"path": "直すファイル", "problem": "問題と直し方"}]}\n\n'
         f"# 要件定義書\n{read_artifact(item['project_id'], 'docs/requirements.md')}\n\n"
-        f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# コードとテスト\n{code_bundle(item)}"
+        f"# 設計書\n{read_artifact(item['project_id'], 'docs/design.md')}\n\n# コードとテスト\n{code_bundle(item, code_limits(m)[1])}"
         + REPORT_RULE
     )
-    text, stopped = ask(item, m, prompt, max_tokens=5000)
+    text, stopped = ask(item, m, prompt, max_tokens=8000)
     body, report = split_report(text)
     rework = int((item.get("rework") or {}).get("実装", 0))
     save_artifact(item, f"docs/review-{rework + 1}.md", body + "\n", "レビュー", m["id"])
-    verdict = json_block(body) or {"verdict": "pass", "fix": []}
-    fixes = [x for x in verdict.get("fix", []) if isinstance(x, dict) and x.get("path") in (item.get("artifacts") or {})]
+    verdict = json_block(body)
+    if not isinstance(verdict, dict) or verdict.get("verdict") not in ("pass", "fail"):
+        verdict = None
+    fixes = [x for x in (verdict or {}).get("fix") or [] if isinstance(x, dict) and x.get("path") in (item.get("artifacts") or {})]
     dp.append_history(item["project_id"], m["id"], m["name"], report or "点検しました。")
     if stopped:
+        return
+    if verdict is None:  # 判定が読めないときに「合格」にしない
+        again = int(item.get("review_retry", 0)) + 1
+        dp.update_fields(item["project_id"], {"review_retry": again})
+        if again >= 2:
+            dp.update_fields(item["project_id"], {"review_retry": 0})
+            _pause(item, "error", "レビューの判定を読み取れませんでした。「再開」を押すと、もう一度レビューします。")
         return
     if verdict.get("verdict") != "fail" or not fixes:
         _advance(item, "完成")
@@ -656,7 +770,7 @@ def approve(project_id, battle_files=None, battle_models=None):
     if stage == "要件定義":
         _advance(item, "設計")
     elif stage == "設計":
-        queue = [f["path"] for f in item.get("plan", [])]
+        queue = [f["path"] for f in item.get("plan", [])] + [TEST_PATH]
         start_implementation(project_id, queue, "draft")
     kick(project_id)
 
@@ -688,6 +802,12 @@ def resume(project_id):
         rw = dict(item.get("rework") or {})
         rw["実装"] = 0
         fields["rework"] = rw  # 部長の判断で、差し戻しの回数を数え直す
+    if item.get("pause_reason") == "tests":
+        fields["test_tries"] = 0  # 直す回数を数え直して、最後の結果から続ける
+    if item.get("pause_reason") == "error":
+        fields["impl_empty"] = 0
+        if (item.get("check") or {}).get("state") == "running":
+            fields["check"] = {}  # 動かし始めに失敗したテストは、最初から
     dp.update_fields(project_id, fields)
     dp.append_history(project_id, "", "部長", "再開してください。")
     kick(project_id)
@@ -696,7 +816,7 @@ def resume(project_id):
 def finish_anyway(project_id):
     """差し戻しの上限で止まった案件を、そのまま完成に進める"""
     item = dp.get(project_id)
-    if not item or item["status"] != "一時停止" or item.get("pause_reason") != "rework":
+    if not item or item["status"] != "一時停止" or item.get("pause_reason") not in ("rework", "tests"):
         raise ValueError("この操作はできません。")
     dp.update_fields(project_id, {"status": "進行中", "pause_reason": "", "stage": "完成"})
     dp.append_history(project_id, "", "部長", "このまま完成に進めてください。")
