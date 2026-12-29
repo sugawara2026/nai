@@ -1,0 +1,3177 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NAI</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+      font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: #f5f5f4; color: #1c1917;
+    }
+    button { font-family: inherit; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 16px; background: #fff; border-bottom: 1px solid #e7e5e4;
+    }
+    header h1 { margin: 0; font-size: 20px; display: inline; }
+    header .model { font-size: 13px; color: #78716c; margin-left: 10px; }
+    header button, .side-top button {
+      padding: 6px 12px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; cursor: pointer; font-size: 14px;
+    }
+    #menu { display: none; }
+    #model {
+      margin-left: 10px; padding: 5px 8px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; font-size: 14px; font-family: inherit;
+    }
+    #modelinfo { font-size: 12px; color: #78716c; margin-left: 8px; }
+    #agent {
+      margin-left: 10px; padding: 5px 8px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; font-size: 14px; font-family: inherit; max-width: 180px;
+    }
+    #model:disabled { color: #78716c; background: #f5f5f4; }
+    #agentslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
+    #agentslist li { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    #agentslist li:hover { background: #f0efed; }
+    #agentslist .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #agentslist .ops { display: flex; gap: 2px; }
+    #agentslist .ops button {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; color: #78716c; font-size: 13px; border-radius: 4px;
+    }
+    #agentslist .ops button:hover { background: #d6d3d1; color: #1c1917; }
+    #agentslist .add { justify-content: center; color: #1d4ed8; cursor: pointer; font-weight: 600; }
+    body.show-agents #convs, body.show-agents #fileslist { display: none; }
+    body.show-agents #agentslist { display: block; }
+    #skillslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
+    #skillslist li { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    #skillslist li:hover { background: #f0efed; }
+    #skillslist .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #skillslist .ops button {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; color: #78716c; font-size: 13px; border-radius: 4px;
+    }
+    #skillslist .ops button:hover { background: #d6d3d1; color: #1c1917; }
+    #skillslist .add { justify-content: center; color: #1d4ed8; cursor: pointer; font-weight: 600; }
+    body.show-skills #convs, body.show-skills #fileslist, body.show-skills #agentslist { display: none; }
+    body.show-skills #skillslist { display: block; }
+    .checks { max-height: 150px; overflow-y: auto; border: 1px solid #e7e5e4; border-radius: 8px; padding: 6px 10px; }
+    .checks label { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; color: #1c1917; font-size: 13px; }
+    .checks small { display: block; color: #78716c; }
+    #sbody { height: 260px; font-family: ui-monospace, Consolas, "Yu Gothic UI", monospace; font-size: 13px; }
+    #atools label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; color: #1c1917; font-size: 13px; }
+    #atools small { display: block; color: #78716c; }
+    dialog select {
+      width: 100%; padding: 8px 10px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; font-family: inherit;
+    }
+    #usagebar {
+      padding: 6px 16px; font-size: 12px; color: #57534e; background: #fafaf9;
+      border-bottom: 1px solid #e7e5e4; display: flex; flex-wrap: wrap; gap: 4px 16px;
+    }
+    #usagebar .warn { color: #c2410c; font-weight: 600; }
+    #usagebar .over { color: #b91c1c; font-weight: 600; }
+    .meta { font-size: 12px; color: #a8a29e; margin: -10px 0 16px 4px; }
+    .app { flex: 1; display: flex; min-height: 0; }
+
+    /* 左の会話一覧 */
+    aside {
+      width: 260px; background: #fafaf9; border-right: 1px solid #e7e5e4;
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .side-top { padding: 12px; }
+    .side-top button { width: 100%; background: #1d4ed8; color: #fff; border: none; padding: 9px; }
+    #convs { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; }
+    #convs li {
+      display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px;
+      cursor: pointer; font-size: 14px;
+    }
+    #convs li:hover { background: #f0efed; }
+    #convs li.active { background: #e7e5e4; }
+    #convs .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #convs .ops { display: none; gap: 2px; }
+    #convs li:hover .ops, #convs li.active .ops { display: flex; }
+    #convs .ops button {
+      border: none; background: none; cursor: pointer; padding: 2px 4px;
+      color: #78716c; font-size: 13px; border-radius: 4px;
+    }
+    #convs .ops button:hover { background: #d6d3d1; color: #1c1917; }
+    .side-empty { color: #a8a29e; font-size: 13px; padding: 8px 10px; }
+    .proj { display: flex; gap: 4px; padding: 0 12px 8px; }
+    .proj select {
+      flex: 1; min-width: 0; padding: 6px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; font-size: 13px; font-family: inherit;
+    }
+    .proj button {
+      padding: 4px 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; cursor: pointer;
+    }
+    .proj button:disabled { opacity: .4; cursor: default; }
+    dialog {
+      border: none; border-radius: 12px; padding: 20px; width: min(560px, 92vw);
+      box-shadow: 0 10px 40px rgba(0,0,0,.25); font-family: inherit;
+    }
+    dialog h2 { margin: 0 0 12px; font-size: 18px; }
+    dialog label { display: block; font-size: 13px; color: #57534e; margin: 12px 0 4px; }
+    dialog input[type=text], dialog textarea {
+      width: 100%; padding: 8px 10px; border: 1px solid #d6d3d1; border-radius: 8px;
+      font-size: 14px; font-family: inherit;
+    }
+    dialog textarea { height: 140px; resize: vertical; }
+    #pfiles { max-height: 160px; overflow-y: auto; border: 1px solid #e7e5e4; border-radius: 8px; padding: 6px 10px; }
+    #pfiles label { display: flex; gap: 6px; align-items: center; margin: 4px 0; color: #1c1917; font-size: 13px; }
+    .dlg-buttons { display: flex; gap: 8px; margin-top: 16px; }
+    .dlg-buttons button { padding: 8px 16px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .dlg-buttons .primary { background: #1d4ed8; color: #fff; border: none; }
+    .dlg-buttons .danger { color: #b91c1c; margin-right: auto; }
+    .hint2 { font-size: 12px; color: #a8a29e; margin-top: 4px; }
+    #usagebar button { border: none; background: none; color: #1d4ed8; cursor: pointer; font-size: 12px; padding: 0; }
+    #btext { white-space: pre-wrap; line-height: 1.7; font-size: 14px; max-height: 60vh; overflow-y: auto;
+      background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px; padding: 12px; }
+    .status-ok { color: #15803d; } .status-ng { color: #b45309; }
+    .row2 { display: flex; gap: 12px; align-items: center; }
+    .row2 input[type=time] { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; }
+    /* 家計簿 */
+    dialog.wide { width: min(820px, 96vw); }
+    .hhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .hhead h2 { margin: 0 auto 0 0; }
+    .hhead button { padding: 4px 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; cursor: pointer; }
+    #hmonth { font-weight: bold; min-width: 90px; text-align: center; }
+    #hsum { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; margin: 4px 0 10px; }
+    #hsum b { font-size: 16px; }
+    .neg { color: #b91c1c; } .pos { color: #15803d; }
+    #hbars { display: grid; grid-template-columns: 90px 1fr 150px; gap: 4px 8px; align-items: center;
+      font-size: 12px; margin-bottom: 12px; max-height: 180px; overflow-y: auto; }
+    .hbar { height: 10px; background: #f5f5f4; border-radius: 5px; overflow: hidden; }
+    .hbar span { display: block; height: 100%; background: #60a5fa; }
+    .hbar span.warn { background: #f59e0b; } .hbar span.over { background: #ef4444; }
+    .hnum { text-align: right; color: #57534e; }
+    #hform { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px;
+      background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px; }
+    #hform input, #hform select { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 14px; }
+    #hform input[type=date] { width: 140px; } #hamount { width: 110px; } #hmemo { flex: 1; min-width: 120px; width: auto; }
+    #hform button { padding: 6px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    #hform button.primary { background: #1d4ed8; color: #fff; border: none; }
+    #hlist { max-height: 34vh; overflow-y: auto; margin-top: 10px; border: 1px solid #e7e5e4; border-radius: 8px; }
+    #hlist table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #hlist td { padding: 6px 8px; border-bottom: 1px solid #f5f5f4; }
+    #hlist td.amt { text-align: right; white-space: nowrap; }
+    #hlist tr.income td.amt { color: #15803d; }
+    #hlist td.ops { white-space: nowrap; text-align: right; }
+    #hlist td.ops button { border: none; background: none; cursor: pointer; padding: 2px 4px; }
+    #hlist .src { color: #a8a29e; font-size: 11px; }
+    #hlist .none { text-align: center; color: #a8a29e; padding: 20px; }
+    @media (max-width: 760px) { #hbars { grid-template-columns: 70px 1fr 110px; } }
+    /* 出張の予定（バトラー設定の中） */
+    #btrips { list-style: none; margin: 4px 0; padding: 0; font-size: 13px; }
+    #btrips li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid #f5f5f4; }
+    #btrips li span { flex: 1; }
+    #btrips li button { border: none; background: none; cursor: pointer; }
+    #btripform { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #btripform input, #btripform select { padding: 5px 6px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 13px; }
+    #btripform input[type=text] { width: auto; flex: 1; min-width: 100px; }
+    #btripform button { padding: 5px 10px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .credit { max-width: 760px; margin: 6px auto 0; font-size: 10px; color: #a8a29e; text-align: right; }
+    /* AIデジタル部 */
+    #ddlg { width: min(980px, 96vw); }
+    #dready { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 12px;
+      font-size: 13px; display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+    #dready button { padding: 6px 12px; border-radius: 8px; border: none; background: #1d4ed8; color: #fff; cursor: pointer; }
+    #dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px;
+      max-height: 68vh; overflow-y: auto; padding: 2px; }
+    .mcard { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px; display: flex; flex-direction: column;
+      gap: 4px; background: #fff; }
+    .mcard .top { display: flex; gap: 8px; align-items: center; }
+    .mcard svg { width: 64px; height: 64px; flex-shrink: 0; }
+    .mcard .nm { font-weight: bold; font-size: 15px; }
+    .mcard .kn { font-size: 11px; color: #a8a29e; }
+    .mcard .rl { font-size: 12px; color: #1d4ed8; }
+    .mcard .md { font-size: 11px; color: #78716c; }
+    .mcard .say { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 4px 8px; align-self: flex-start; }
+    .mcard .ps { font-size: 12px; color: #57534e; line-height: 1.5; flex: 1; }
+    .mcard .bt { display: flex; gap: 6px; }
+    .mcard .bt button { flex: 1; padding: 5px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; font-size: 12px; }
+    .mcard .bt button.primary { background: #1d4ed8; color: #fff; border: none; }
+    .mcard .bt button:disabled { opacity: .4; cursor: default; }
+    /* AIデジタル部：案件 */
+    .dtabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid #e7e5e4; }
+    .dtabs button { padding: 6px 14px; border: none; background: none; cursor: pointer; font-size: 14px;
+      border-bottom: 2px solid transparent; color: #78716c; }
+    .dtabs button.on { border-bottom-color: #1d4ed8; color: #1d4ed8; font-weight: bold; }
+    #dprojects { max-height: 68vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    #dprojects .newbtn { align-self: flex-start; padding: 7px 14px; border-radius: 8px; border: none;
+      background: #1d4ed8; color: #fff; cursor: pointer; }
+    .pcard { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px 12px; cursor: pointer; background: #fff; }
+    .pcard:hover { border-color: #93c5fd; }
+    .pcard .ttl { font-weight: bold; display: flex; gap: 8px; align-items: center; }
+    .pcard .meta { font-size: 12px; color: #78716c; margin: 4px 0 0 0; }  /* 会話の .meta の余白を打ち消す */
+    .pstatus { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #e0f2fe; color: #0369a1; font-weight: normal; }
+    .pstatus.承認待ち { background: #fef3c7; color: #b45309; }
+    .pstatus.一時停止 { background: #fee2e2; color: #b91c1c; }
+    .pstatus.完了 { background: #dcfce7; color: #15803d; }
+    .pstatus.中止 { background: #f5f5f4; color: #78716c; }
+    .steps { display: flex; gap: 3px; margin-top: 8px; }
+    .steps span { flex: 1; text-align: center; font-size: 10px; padding: 3px 0; border-radius: 4px;
+      background: #f5f5f4; color: #a8a29e; }
+    .steps span.done { background: #dbeafe; color: #1d4ed8; }
+    .steps span.now { background: #1d4ed8; color: #fff; font-weight: bold; }
+    #pjdlg { width: min(760px, 96vw); }
+    #pjinfo { font-size: 13px; display: grid; grid-template-columns: 90px 1fr; gap: 4px 10px; margin: 8px 0; }
+    #pjinfo dt { color: #78716c; }
+    #pjinfo dd { margin: 0; white-space: pre-wrap; }
+    #pjhist { max-height: 34vh; overflow-y: auto; border-top: 1px solid #e7e5e4; margin-top: 8px; padding-top: 8px; }
+    .hitem { display: flex; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+    .hitem svg { width: 34px; height: 34px; flex-shrink: 0; }
+    .hitem .boss { width: 34px; height: 34px; border-radius: 50%; background: #1d4ed8; color: #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0; }
+    .hitem .who { font-size: 11px; color: #78716c; }
+    .hitem .txt { white-space: pre-wrap; line-height: 1.6; }
+    #pjaction { border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 13px; }
+    #pjaction.wait { background: #fef3c7; border: 1px solid #fcd34d; }
+    #pjaction.pause { background: #fee2e2; border: 1px solid #fca5a5; }
+    #pjaction.run { background: #eff6ff; border: 1px solid #bfdbfe; }
+    #pjaction.done { background: #dcfce7; border: 1px solid #86efac; }
+    #pjaction .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    #pjaction button { padding: 6px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    #pjaction button.primary { background: #1d4ed8; color: #fff; border: none; }
+    #pjaction textarea { width: 100%; height: 60px; margin-top: 6px; box-sizing: border-box; }
+    .spin { display: inline-block; animation: spin 1.2s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #pjarts { font-size: 13px; margin: 6px 0; }
+    #pjarts .grp { color: #78716c; font-size: 11px; margin-top: 4px; }
+    #pjarts a { margin-right: 10px; cursor: pointer; color: #1d4ed8; text-decoration: underline; }
+    #pjcomment { display: flex; gap: 6px; margin-top: 8px; }
+    #pjcomment textarea { flex: 1; height: 44px; padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 13px; }
+    #pjcomment button { padding: 6px 12px; border-radius: 8px; border: none; background: #1d4ed8; color: #fff; cursor: pointer; }
+    #avdlg { width: min(900px, 96vw); }
+    #avtext { max-height: 70vh; overflow: auto; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px;
+      padding: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+    #dtalks { max-height: 68vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .lessons { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px 12px; font-size: 13px; background: #fffbeb; }
+    .lessons ul { margin: 6px 0; padding-left: 18px; }
+    .lessons li button { border: none; background: none; cursor: pointer; color: #a8a29e; }
+    .lessons .add { display: flex; gap: 6px; }
+    .lessons .add input { flex: 1; padding: 5px 8px; border: 1px solid #d6d3d1; border-radius: 8px; }
+    .lessons .add button, .chatbar button { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .chatbar { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+    .tcard { border: 1px solid #e7e5e4; border-radius: 12px; padding: 8px 12px; cursor: pointer; background: #fff; font-size: 13px; }
+    .tcard:hover { border-color: #93c5fd; }
+    .tcard .meta { font-size: 11px; color: #a8a29e; margin: 2px 0 0 0; }
+    #tkdlg { width: min(760px, 96vw); }
+    #tklines { max-height: 40vh; overflow-y: auto; }
+    #tkmin { white-space: pre-wrap; font-size: 13px; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px;
+      padding: 10px; max-height: 30vh; overflow-y: auto; }
+    #tkminedit { width: 100%; height: 30vh; box-sizing: border-box; font-size: 13px; }
+    /* D6：対決 */
+    .bset { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #fcd34d; }
+    .bset label { display: block; font-size: 12px; margin: 2px 0; }
+    .bset select { font-size: 12px; padding: 3px; max-width: 45%; }
+    .bpanes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .bpanes pre { margin: 0; max-height: 45vh; overflow: auto; font-size: 11px; background: #fff; border: 1px solid #e7e5e4;
+      border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-word; }
+    .bpanes h4 { margin: 0 0 4px; font-size: 13px; text-align: center; }
+    @media (max-width: 760px) { .bpanes { grid-template-columns: 1fr; } }
+    #dbattles table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #dbattles th, #dbattles td { padding: 6px 8px; border-bottom: 1px solid #f5f5f4; text-align: left; }
+    #dbattles td.n { text-align: right; }
+    #dbattles .bar { height: 8px; background: #f5f5f4; border-radius: 4px; overflow: hidden; min-width: 60px; }
+    #dbattles .bar span { display: block; height: 100%; background: #1d4ed8; }
+    /* v14：予定と TODO */
+    #caldlg { width: min(1100px, 97vw); }
+    /* 通訳（v16） */
+    #itdlg { width: min(720px, 97vw); }
+    #itlog { height: min(42vh, 380px); overflow-y: auto; border: 1px solid #e7e5e4; border-radius: 8px;
+      padding: 8px; background: #fafaf9; display: flex; flex-direction: column; gap: 8px; }
+    #itlog:empty::before { content: "下の 🎤 を押して話すか、文章を入れて「訳す」を押してください。"; color: #a8a29e; font-size: 13px; }
+    .itrow { max-width: 88%; padding: 8px 10px; border-radius: 10px; }
+    .itrow.me { align-self: flex-end; background: #dbeafe; }
+    .itrow.them { align-self: flex-start; background: #fff; border: 1px solid #e7e5e4; }
+    .itrow .src { font-size: 12px; color: #78716c; }
+    .itrow .dst { font-size: 20px; line-height: 1.5; margin-top: 2px; }
+    .itrow button { border: none; background: none; cursor: pointer; font-size: 16px; padding: 0 4px; }
+    #itlive { min-height: 22px; font-size: 14px; color: #1d4ed8; margin: 6px 2px; }
+    .itmics { display: flex; gap: 8px; }
+    .itmics button { flex: 1; padding: 14px 8px; font-size: 17px; border-radius: 12px; border: 1px solid #d6d3d1;
+      background: #fff; cursor: pointer; }
+    .itmics #itme { background: #1d4ed8; color: #fff; border: none; }
+    .itmics button.on { background: #fee2e2 !important; color: #b91c1c !important; border: 1px solid #fca5a5;
+      animation: micpulse 1.2s ease-in-out infinite; }
+    .ittext { display: flex; gap: 6px; margin-top: 8px; }
+    .ittext textarea { flex: 1; height: 60px !important; }
+    .ittext button { padding: 0 14px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    .calwrap { display: grid; grid-template-columns: 1fr 300px; gap: 12px; }
+    @media (max-width: 860px) { .calwrap { grid-template-columns: 1fr; } }
+    .calgrid { display: grid; grid-template-columns: repeat(7, 1fr); border-left: 1px solid #e7e5e4; border-top: 1px solid #e7e5e4; }
+    .calgrid .wd { font-size: 11px; text-align: center; padding: 3px; background: #fafaf9; border-right: 1px solid #e7e5e4; border-bottom: 1px solid #e7e5e4; }
+    .calgrid .wd.sun, .calgrid .day.sun .dn { color: #dc2626; } .calgrid .wd.sat, .calgrid .day.sat .dn { color: #2563eb; }
+    .calgrid .day { min-height: 74px; border-right: 1px solid #e7e5e4; border-bottom: 1px solid #e7e5e4; padding: 2px 3px;
+      font-size: 11px; cursor: pointer; overflow: hidden; }
+    .calgrid .day:hover { background: #f8fafc; }
+    .calgrid .day.out { background: #fafaf9; color: #c4c4c4; }
+    .calgrid .day.today .dn { background: #1d4ed8; color: #fff; border-radius: 10px; padding: 0 5px; }
+    .calgrid .day.sel { outline: 2px solid #93c5fd; outline-offset: -2px; }
+    .calgrid .ev { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #dbeafe;
+      color: #1e3a8a; border-radius: 3px; padding: 0 3px; margin-top: 1px; }
+    .calgrid .ev.trip { background: #fef3c7; color: #92400e; }
+    .calgrid .ev.due { background: #fee2e2; color: #991b1b; }
+    #calday { margin-top: 8px; font-size: 13px; border: 1px solid #e7e5e4; border-radius: 8px; padding: 8px; }
+    #calday .it { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+    #calday .it span { flex: 1; }
+    #calday .it button, .todo li button { border: none; background: none; cursor: pointer; color: #a8a29e; }
+    #calform { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    #calform input { padding: 4px 6px; border: 1px solid #d6d3d1; border-radius: 6px; font-size: 13px; }
+    #calform input[type=text] { width: auto; flex: 1; min-width: 120px; }
+    #calform button, .todo .add button { padding: 4px 10px; border-radius: 6px; border: none; background: #1d4ed8; color: #fff; cursor: pointer; }
+    .todo { border: 1px solid #e7e5e4; border-radius: 8px; padding: 8px; font-size: 13px; max-height: 70vh; overflow-y: auto; }
+    .todo ul { list-style: none; padding: 0; margin: 6px 0; }
+    .todo li { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; border-bottom: 1px solid #f5f5f4; }
+    .todo li span { flex: 1; }
+    .todo li.done span { text-decoration: line-through; color: #a8a29e; }
+    .todo .dueb { font-size: 11px; color: #78716c; white-space: nowrap; }
+    .todo .dueb.over { color: #dc2626; font-weight: bold; }
+    .todo .add { display: flex; flex-wrap: wrap; gap: 4px; }
+    .todo .add input { padding: 4px 6px; border: 1px solid #d6d3d1; border-radius: 6px; font-size: 13px; }
+    .todo .add input[type=text] { width: auto; flex: 1; min-width: 120px; }
+    .gwarn { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 8px; }
+    #mic.on { background: #fee2e2; border-color: #fca5a5; animation: micpulse 1.2s ease-in-out infinite; }
+    @keyframes micpulse { 50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, .15); } }
+    #praddfile { padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d3d1; background: #fff; cursor: pointer; }
+    #prfiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+    #prfiles span { font-size: 12px; background: #f5f5f4; border-radius: 10px; padding: 2px 8px; }
+    #prfiles button { border: none; background: none; cursor: pointer; padding: 0 0 0 4px; }
+    .tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
+    .tabs button {
+      flex: 1; padding: 6px 2px; border: 1px solid #d6d3d1; border-radius: 8px;
+      background: #fff; cursor: pointer; font-size: 12px; white-space: nowrap;
+    }
+    .tabs button.on { background: #e7e5e4; font-weight: 600; }
+    #fileslist { flex: 1; overflow-y: auto; padding: 0 8px 12px; margin: 0; list-style: none; display: none; }
+    #fileslist li { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    #fileslist li:hover { background: #f0efed; }
+    #fileslist .t { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #fileslist .sz { color: #a8a29e; font-size: 11px; }
+    #fileslist .ops { display: flex; gap: 2px; }
+    #fileslist .ops button, #fileslist .ops a {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; color: #78716c;
+      font-size: 13px; border-radius: 4px; text-decoration: none;
+    }
+    #fileslist .ops button:hover, #fileslist .ops a:hover { background: #d6d3d1; color: #1c1917; }
+    .tooluse { font-size: 12px; color: #78716c; margin: -8px 0 12px 4px; }
+    body.show-files #convs { display: none; }
+    body.show-files #fileslist { display: block; }
+    #chips { max-width: 760px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+    #chips:empty { display: none; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px;
+      background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; color: #1e3a8a;
+    }
+    .chip button { border: none; background: none; cursor: pointer; color: #1e3a8a; padding: 0 2px; }
+    #attach, #mic {
+      width: 44px; border: 1px solid #d6d3d1; border-radius: 10px; background: #fff;
+      font-size: 18px; cursor: pointer;
+    }
+    .attached { font-size: 12px; opacity: .85; margin-top: 4px; }
+    .meta button {
+      border: none; background: none; cursor: pointer; color: #78716c; font-size: 12px;
+      padding: 0 4px; margin-left: 6px; border-radius: 4px;
+    }
+    .meta button:hover { background: #e7e5e4; color: #1c1917; }
+
+    /* 右のチャット */
+    .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    #log { flex: 1; overflow-y: auto; padding: 20px; }
+    .inner { max-width: 760px; margin: 0 auto; }
+    .msg { margin: 0 0 16px; display: flex; }
+    .msg.user { justify-content: flex-end; }
+    .bubble {
+      max-width: 85%; padding: 10px 14px; border-radius: 12px;
+      line-height: 1.7; white-space: pre-wrap; word-wrap: break-word;
+    }
+    .user .bubble { background: #1d4ed8; color: #fff; }
+    .assistant .bubble { background: #fff; border: 1px solid #e7e5e4; }
+    /* AI の回答（マークダウンを変換した HTML）の見た目 */
+    .md { white-space: normal; }
+    .md > :first-child { margin-top: 0; }
+    .md > :last-child { margin-bottom: 0; }
+    .md h1, .md h2, .md h3 { margin: 1em 0 .4em; line-height: 1.4; }
+    .md h1 { font-size: 1.3em; }
+    .md h2 { font-size: 1.15em; }
+    .md h3 { font-size: 1.05em; }
+    .md p { margin: .5em 0; }
+    .md ul, .md ol { margin: .4em 0; padding-left: 1.5em; }
+    .md li { margin: .2em 0; }
+    .md hr { border: none; border-top: 1px solid #e7e5e4; margin: 1em 0; }
+    .md code { background: #f5f5f4; padding: .1em .35em; border-radius: 4px; font-size: .92em; }
+    .md pre { background: #1c1917; color: #f5f5f4; padding: 12px; border-radius: 8px; overflow-x: auto; }
+    .md pre code { background: none; padding: 0; color: inherit; }
+    .md table { border-collapse: collapse; margin: .6em 0; }
+    .md th, .md td { border: 1px solid #d6d3d1; padding: 4px 10px; }
+    .md th { background: #f5f5f4; }
+    .md a { color: #1d4ed8; }
+    .md blockquote { margin: .6em 0; padding-left: 12px; border-left: 3px solid #d6d3d1; color: #57534e; }
+    .error .bubble { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .thinking .bubble { color: #78716c; }
+    .empty { text-align: center; color: #a8a29e; margin-top: 20vh; }
+    footer { background: #fff; border-top: 1px solid #e7e5e4; padding: 12px 16px; }
+    #form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
+    #pform { display: block; }
+    textarea {
+      flex: 1; resize: none; height: 64px; padding: 10px 12px; font-size: 15px;
+      border: 1px solid #d6d3d1; border-radius: 10px; font-family: inherit;
+    }
+    #send {
+      width: 80px; border: none; border-radius: 10px; background: #1d4ed8;
+      color: #fff; font-size: 15px; cursor: pointer;
+    }
+    #send:disabled { background: #a8a29e; cursor: default; }
+
+    /* スマホなど幅が狭い画面：会話一覧は「☰」で開く */
+    @media (max-width: 760px) {
+      #menu { display: inline-block; }
+      #user, header .model, #modelinfo { display: none; }
+      #agent { max-width: 110px; }
+      aside {
+        position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; width: 80%; max-width: 300px;
+        transform: translateX(-100%); transition: transform .2s; box-shadow: 2px 0 12px rgba(0,0,0,.15);
+      }
+      body.side-open aside { transform: none; }
+      #convs .ops { display: flex; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <button id="menu" type="button" aria-label="会話一覧">☰</button>
+      <h1>NAI</h1>
+      <select id="agent" title="使うエージェント"></select>
+      <select id="model" title="使うモデル"></select>
+      <span id="modelinfo"></span>
+    </div>
+    <div>
+      <button type="button" id="calbtn" title="予定と TODO">📅</button>
+      <button type="button" id="deptbtn" title="AIデジタル部">🏢</button>
+      <button type="button" id="hhbtn" title="家計簿">💰</button>
+      <button type="button" id="itbtn" title="バトラーの通訳">🗣</button>
+      <button type="button" id="butlerbtn" title="バトラー設定（天気・電車・ニュース・毎朝のお知らせ）">🎩</button>
+      {% if auth_enabled %}<span class="model" id="user">{{ user }}</span>
+      <button type="button" onclick="location.href='/logout'">ログアウト</button>{% endif %}
+    </div>
+  </header>
+
+  <div id="usagebar">
+    <span id="u-month">今月の使用料：読み込み中…</span>
+    <span id="u-bill"></span>
+    <span id="u-conv"></span>
+    <span id="u-proj"></span>
+    <button type="button" id="u-brief" hidden>📰 今朝のお知らせ</button>
+  </div>
+
+  <div class="app">
+    <aside>
+      <div class="side-top"><button id="new" type="button">＋ 新しい会話</button></div>
+      <div class="proj">
+        <select id="project" title="プロジェクト"></select>
+        <button type="button" id="projedit" title="プロジェクトの設定" disabled>⚙</button>
+      </div>
+      <div class="tabs">
+        <button type="button" id="tab-convs" class="on">会話</button>
+        <button type="button" id="tab-files">ファイル</button>
+        <button type="button" id="tab-agents">エージェント</button>
+        <button type="button" id="tab-skills">スキル</button>
+      </div>
+      <ul id="convs"></ul>
+      <ul id="fileslist"></ul>
+      <ul id="agentslist"></ul>
+      <ul id="skillslist"></ul>
+    </aside>
+
+    <div class="chat">
+      <main id="log"><div class="inner" id="list"></div></main>
+      <footer>
+        <div id="chips"></div>
+        <form id="form">
+          <button id="attach" type="button" title="ファイルを添付（PDF・テキスト・画像など、4MB まで）">📎</button>
+          <button id="mic" type="button" title="マイクで話して入力（もう一度押すと止まる）" hidden>🎤</button>
+          <input id="filepick" type="file" multiple hidden
+            accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.html,.png,.jpg,.jpeg,.gif,.webp">
+          <textarea id="input" placeholder="メッセージを入力（Enter で送信、Shift + Enter で改行）"></textarea>
+          <button id="send" type="submit">送信</button>
+        </form>
+        <div class="credit">Powered by ホットペッパーグルメ Webサービス ／ Supported by Rakuten Developers</div>
+      </footer>
+    </div>
+  </div>
+
+  <dialog id="pdlg">
+    <form method="dialog" id="pform">
+      <h2 id="ptitle">プロジェクト</h2>
+      <label for="pname">名前</label>
+      <input type="text" id="pname" maxlength="50" required>
+      <label for="pinst">指示文（このプロジェクトの会話すべてで、AI に伝える内容）</label>
+      <textarea id="pinst" maxlength="4000"
+        placeholder="例：私は転職活動中です。応募書類の添削では、具体的な改善案を箇条書きで出してください。"></textarea>
+      <label for="pagent">いつも使うエージェント（このプロジェクトで新しい会話を始めるとき）</label>
+      <select id="pagent"></select>
+      <label>参考ファイル（5件まで。「ファイル」タブでアップロードしたものから選ぶ）</label>
+      <div id="pfiles"></div>
+      <p class="hint2">参考ファイルは、このプロジェクトの会話で毎回 AI に渡されます（その分の料金がかかります）。</p>
+      <div class="dlg-buttons">
+        <button type="button" class="danger" id="pdelete">削除</button>
+        <button type="button" id="pcancel">キャンセル</button>
+        <button type="submit" class="primary" id="psave">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="adlg">
+    <form method="dialog" id="aform">
+      <h2 id="atitle">エージェント</h2>
+      <label for="aname">名前</label>
+      <input type="text" id="aname" maxlength="30" required placeholder="例：経理係">
+      <label for="adesc">説明（何をするエージェントか。あとで自動振り分けにも使う）</label>
+      <input type="text" id="adesc" maxlength="200" placeholder="例：家計や経費の計算、表の集計が得意">
+      <label for="ainst">役割（指示文）</label>
+      <textarea id="ainst" maxlength="4000"
+        placeholder="例：あなたは丁寧な経理担当です。金額は必ず計算の道具で確かめ、結果は表にまとめてください。"></textarea>
+      <label for="amodel">使うモデル</label>
+      <select id="amodel"></select>
+      <label>使える道具</label>
+      <div id="atools"></div>
+      <label>スキル（「スキル」タブで作ったものから選ぶ。AI が必要なときだけ読む）</label>
+      <div id="askills" class="checks"></div>
+      <label>ナレッジ（このエージェント専用の資料。30件まで。質問に関係する部分だけを探して使う）</label>
+      <div id="aknow" class="checks"></div>
+      <div class="dlg-buttons">
+        <button type="button" class="danger" id="adelete">削除</button>
+        <button type="button" id="acancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sdlg">
+    <form method="dialog" id="sform">
+      <h2 id="stitle">スキル</h2>
+      <label for="sname">名前</label>
+      <input type="text" id="sname" maxlength="40" required placeholder="例：議事録の書き方">
+      <label for="sdesc">説明（どんなときに使うスキルか。AI はこれを見て、読むかどうかを決める）</label>
+      <input type="text" id="sdesc" maxlength="200" placeholder="例：会議のメモから議事録を作るときに使う">
+      <label for="sbody">本文（手順やひな形を Markdown で）</label>
+      <textarea id="sbody" maxlength="20000" placeholder="# 議事録の書き方&#10;1. 日時・参加者・議題を最初に書く&#10;2. 決定事項は「決定」として箇条書き&#10;3. 宿題は「担当・期限」をつけて表にする"></textarea>
+      <div class="dlg-buttons">
+        <button type="button" class="danger" id="sdelete">削除</button>
+        <button type="button" id="scancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="bdlg">
+    <form method="dialog" id="bform">
+      <h2>🎩 バトラー設定</h2>
+      <label for="barea">住んでいる地域（天気予報）</label>
+      <select id="barea"></select>
+      <label for="blines">よく使う路線（カンマ区切り。例：山手線, 銀座線）</label>
+      <input type="text" id="blines">
+      <p class="hint2" id="bodpt"></p>
+      <label for="bkw">気になるニュースのキーワード（カンマ区切り、5個まで。例：AWS, 生成AI, 日経平均）</label>
+      <input type="text" id="bkw">
+      <label>毎朝のお知らせ</label>
+      <div class="row2">
+        <label style="margin:0;display:flex;gap:6px;align-items:center;color:#1c1917">
+          <input type="checkbox" id="bon"> 毎朝届ける</label>
+        <input type="time" id="btime" value="06:30">
+      </div>
+      <p class="hint2" id="bmail"></p>
+      <label>出張の予定（出発の前日と当日の朝、行き先の天気をお知らせします）</label>
+      <ul id="btrips"></ul>
+      <div id="btripform">
+        <input type="date" id="tstart" title="出発日">〜<input type="date" id="tend" title="帰着日">
+        <select id="tarea" title="行き先（都道府県）"></select>
+        <input type="text" id="tplace" maxlength="50" placeholder="場所・用件（例：梅田 A社訪問）">
+        <button type="button" id="taddbtn">追加</button>
+      </div>
+      <p class="hint2" id="bkeys"></p>
+      <div class="dlg-buttons">
+        <button type="button" id="bnow">今すぐお知らせを作る</button>
+        <button type="button" id="bit" style="margin-right:auto">🗣 通訳</button>
+        <button type="button" id="bcancel">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="hdlg" class="wide">
+    <div class="hhead">
+      <h2>💰 家計簿</h2>
+      <button type="button" id="hprev" title="前の月">◀</button>
+      <span id="hmonth"></span>
+      <button type="button" id="hnext" title="次の月">▶</button>
+    </div>
+    <div id="hsum"></div>
+    <div id="hbars"></div>
+    <form id="hform">
+      <input type="date" id="hdate" required>
+      <select id="hkind"><option value="expense">支出</option><option value="income">収入</option></select>
+      <select id="hcat"></select>
+      <input type="text" id="hamount" inputmode="numeric" placeholder="金額（円）" required>
+      <input type="text" id="hmemo" maxlength="100" placeholder="メモ（店名・品目など）">
+      <button type="button" id="hreceipt" title="レシートの写真から読み取る">📷 レシート</button>
+      <input type="file" id="hreceiptpick" accept="image/*" hidden>
+      <button type="button" id="hcancel" hidden>やめる</button>
+      <button type="submit" class="primary" id="hsubmit">追加</button>
+    </form>
+    <div id="hlist"></div>
+    <div class="dlg-buttons">
+      <button type="button" id="hsetbtn">分類と予算</button>
+      <button type="button" id="hcsv" style="margin-right:auto">CSV で保存</button>
+      <button type="button" class="primary" id="hclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="ddlg">
+    <div class="hhead">
+      <h2>🏢 AIデジタル部</h2>
+      <span class="hint2">部長：あなた</span>
+    </div>
+    <div class="dtabs">
+      <button type="button" class="on" data-tab="members">部員</button>
+      <button type="button" data-tab="projects">案件</button>
+      <button type="button" data-tab="talks">会議・雑談</button>
+      <button type="button" data-tab="battles">対決</button>
+    </div>
+    <div id="dmembers">
+    <div id="dready" hidden>
+      <span style="flex:1">部員はまだ配属されていません。配属すると、部員一人ひとりとチャットで話せるようになります。</span>
+      <button type="button" id="dsetup">部員を配属する</button>
+    </div>
+    <div id="dgrid"></div>
+    </div>
+    <div id="dprojects" hidden></div>
+    <div id="dtalks" hidden></div>
+    <div id="dbattles" hidden style="max-height:68vh;overflow-y:auto"></div>
+    <p class="hint2">設計の承認のときに「対決させるファイル」を選ぶと、2つのモデルの書き比べを部長が判定できます。</p>
+    <div class="dlg-buttons">
+      <button type="button" class="primary" id="dclose" style="margin-left:auto">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="prdlg">
+    <form method="dialog" id="prform">
+      <h2 id="prtitle">新しい依頼</h2>
+      <label for="prname">案件名</label>
+      <input type="text" id="prname" maxlength="60" placeholder="例：社内の備品貸し出しアプリ" required>
+      <label for="prreq">作りたいもの</label>
+      <textarea id="prreq" maxlength="4000" style="height:110px" placeholder="例：誰が何を借りたかを記録して、返却日の前日にメールで知らせたい" required></textarea>
+      <label for="prusers">使う人</label>
+      <select id="prusers"></select>
+      <label for="prbudget">上限金額（AI の料金、円）</label>
+      <input type="text" id="prbudget" inputmode="numeric" value="500" required>
+      <p class="hint2">使った金額が8割を超えたらメールで知らせ、上限に達したら作業を止めて相談します。</p>
+      <label for="prdeadline">期限（なければ空のまま）</label>
+      <input type="date" id="prdeadline">
+      <label>参考ファイル（手書きの画面のメモ、Excel の表など）</label>
+      <div id="prfiles"></div>
+      <button type="button" id="praddfile">📎 ファイルを追加</button>
+      <input type="file" id="prpick" multiple hidden>
+      <div class="dlg-buttons">
+        <button type="button" id="prcancel" style="margin-left:auto">キャンセル</button>
+        <button type="submit" class="primary" id="prsubmit">依頼する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pjdlg">
+    <div class="hhead"><h2 id="pjtitle"></h2><span id="pjstatus" class="pstatus"></span></div>
+    <div class="steps" id="pjsteps"></div>
+    <div id="pjaction" hidden></div>
+    <dl id="pjinfo"></dl>
+    <div id="pjarts"></div>
+    <div id="pjhist"></div>
+    <div id="pjcomment">
+      <textarea id="pjctext" maxlength="2000" placeholder="部員へのコメント・指示（質問への答えなど）"></textarea>
+      <button type="button" id="pjcsend">送る</button>
+    </div>
+    <div class="dlg-buttons">
+      <button type="button" id="pjdelete">削除</button>
+      <button type="button" id="pjcancel">中止する</button>
+      <button type="button" id="pjedit" style="margin-left:auto">依頼を直す</button>
+      <button type="button" class="primary" id="pjclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="itdlg">
+    <div class="hhead">
+      <h2>🗣 通訳</h2>
+      <select id="itpartner" title="相手の言語">
+        <option value="en">英語</option>
+        <option value="zh">中国語</option>
+        <option value="ko">韓国語</option>
+      </select>
+      <label style="margin:0;display:flex;gap:4px;align-items:center;color:#1c1917">
+        <input type="checkbox" id="itspeak" checked> 読み上げる</label>
+      <button type="button" id="itclear" title="表示を消す">🗑</button>
+    </div>
+    <div id="itlog"></div>
+    <div id="itlive"></div>
+    <div class="itmics" id="itmics">
+      <button type="button" id="itme">🎤 わたし（日本語）</button>
+      <button type="button" id="itthem">🎤 相手（英語）</button>
+    </div>
+    <p class="hint2" id="itnomic" hidden>このブラウザでは音声入力が使えません。Chrome・Edge・iPhone の Safari で開くと 🎤 が使えます。</p>
+    <div class="ittext">
+      <textarea id="ittext" maxlength="2000" placeholder="文字で訳すときはここに入力（日本語→相手の言語、それ以外→日本語に自動で訳します）"></textarea>
+      <button type="button" id="itgo">訳す</button>
+    </div>
+    <div class="dlg-buttons">
+      <span class="hint2" id="itcost" style="margin-right:auto"></span>
+      <button type="button" class="primary" id="itclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="caldlg">
+    <div class="hhead">
+      <h2>📅 予定と TODO</h2>
+      <button type="button" id="calprev" title="前の月">◀</button>
+      <span id="calmonth" style="font-weight:bold;min-width:90px;text-align:center"></span>
+      <button type="button" id="calnext" title="次の月">▶</button>
+    </div>
+    <div id="calwarn"></div>
+    <div class="calwrap">
+      <div>
+        <div class="calgrid" id="calgrid"></div>
+        <div id="calday"></div>
+      </div>
+      <div class="todo">
+        <b>✅ TODO</b>
+        <div class="add">
+          <input type="text" id="tdtitle" maxlength="200" placeholder="やること">
+          <input type="date" id="tddue" title="期限（なくてもよい）">
+          <button type="button" id="tdadd">追加</button>
+        </div>
+        <ul id="tdlist"></ul>
+      </div>
+    </div>
+    <div class="dlg-buttons">
+      <button type="button" class="primary" id="calclose" style="margin-left:auto">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="tkdlg">
+    <div class="hhead"><h2 id="tktitle"></h2><span class="hint2" id="tkmeta"></span></div>
+    <div id="tklines"></div>
+    <div id="tkminbox">
+      <h3 style="margin:10px 0 6px;font-size:15px">議事録 <span class="hint2" id="tkedited"></span></h3>
+      <div id="tkmin"></div>
+      <textarea id="tkminedit" hidden></textarea>
+    </div>
+    <div class="dlg-buttons">
+      <button type="button" id="tkdelete">削除</button>
+      <button type="button" id="tkedit" style="margin-left:auto">議事録を直す</button>
+      <button type="button" id="tksave" class="primary" hidden>保存</button>
+      <button type="button" class="primary" id="tkclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="avdlg">
+    <div class="hhead"><h2 id="avtitle"></h2></div>
+    <div id="avtext"></div>
+    <div class="dlg-buttons">
+      <button type="button" class="primary" id="avclose" style="margin-left:auto">閉じる</button>
+    </div>
+  </dialog>
+
+  <dialog id="mdlg">
+    <form method="dialog" id="mform">
+      <h2 id="mtitle">部員の設定</h2>
+      <label for="mname">名前</label>
+      <input type="text" id="mname" maxlength="20" required>
+      <label for="mkana">読み（ひらがな）</label>
+      <input type="text" id="mkana" maxlength="30" required>
+      <label for="mcatch">口ぐせ</label>
+      <input type="text" id="mcatch" maxlength="50" required>
+      <label for="mpers">性格</label>
+      <textarea id="mpers" maxlength="300" style="height:90px" required></textarea>
+      <label for="mmodel">使うモデル</label>
+      <select id="mmodel"></select>
+      <p class="hint2">役割（担当）は変えられません。</p>
+      <div class="dlg-buttons">
+        <button type="button" id="mcancel" style="margin-left:auto">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="hsdlg">
+    <form method="dialog" id="hsform">
+      <h2>分類と予算</h2>
+      <label for="hsexp">支出の分類と月の予算（1行に「分類 予算」。予算なしは 0）</label>
+      <textarea id="hsexp" placeholder="食費 40000&#10;日用品 8000&#10;その他 0"></textarea>
+      <label for="hsinc">収入の分類（1行に1つ）</label>
+      <textarea id="hsinc" style="height:70px" placeholder="給与&#10;その他収入"></textarea>
+      <p class="hint2">分類を消しても、その分類の記録は残ります。</p>
+      <div class="dlg-buttons">
+        <button type="button" id="hscancel" style="margin-left:auto">キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="brdlg">
+    <h2>📰 お知らせ</h2>
+    <div id="btext"></div>
+    <p class="hint2" id="binfo"></p>
+    <div class="dlg-buttons">
+      <button type="button" id="bremail" style="margin-right:auto">メールにも送る</button>
+      <button type="button" class="primary" id="brclose">閉じる</button>
+    </div>
+  </dialog>
+
+  <script>
+    const MODELS = {{ models|tojson }};
+    const DEFAULT_MODEL = {{ default_model_id|tojson }};
+    let currentId = null;   // 今開いている会話の ID（新しい会話なら null）
+    let convTotal = 0;      // 今開いている会話の使用料（円）
+    const modelSel = document.getElementById("model");
+    const modelInfo = document.getElementById("modelinfo");
+
+    // ---- モデルの選択 ----
+    function stars(n) { return "★".repeat(n) + "☆".repeat(5 - n); }
+    // モデルの選択肢を、作った会社ごとにまとめて並べる（label はそれぞれの画面の表示の仕方）
+    function fillModelOptions(sel, label) {
+      sel.innerHTML = "";
+      const groups = {};
+      for (const m of MODELS) {
+        const key = m.provider || "その他";
+        if (!groups[key]) {
+          groups[key] = document.createElement("optgroup");
+          groups[key].label = key;
+          sel.appendChild(groups[key]);
+        }
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = label(m);
+        groups[key].appendChild(opt);
+      }
+    }
+    fillModelOptions(modelSel, (m) => m.name);
+    function showModelInfo() {
+      const m = MODELS.find((x) => x.id === modelSel.value);
+      if (!m) { modelInfo.textContent = ""; return; }
+      const reads = (m.images === false ? "" : "画像") + (m.images !== false && m.documents !== false ? "・" : "")
+        + (m.documents === false ? "" : "PDF");
+      modelInfo.textContent = "賢さ " + stars(m.intelligence) + "　速さ " + stars(m.speed)
+        + "　出力1,000字 約" + m.jpy_per_1000_chars + "円　得意：" + m.strengths
+        + "　" + (reads ? "読める添付：" + reads : "添付は文字だけ");
+    }
+    function setModel(id) {
+      modelSel.value = MODELS.some((x) => x.id === id) ? id : DEFAULT_MODEL;
+      showModelInfo();
+    }
+    modelSel.addEventListener("change", showModelInfo);
+    setModel(DEFAULT_MODEL);
+
+    // ---- 使用料の表示 ----
+    function yen(v) {
+      if (v < 1) return v.toFixed(2);
+      return Math.round(v).toLocaleString("ja-JP");
+    }
+    function showMonth(monthJpy, budgetJpy) {
+      const el = document.getElementById("u-month");
+      const rate = monthJpy / budgetJpy;
+      el.className = rate >= 1 ? "over" : rate >= 0.8 ? "warn" : "";
+      el.textContent = "今月 約" + yen(monthJpy) + "円 / 予算 " + budgetJpy.toLocaleString("ja-JP")
+        + "円（Bedrock分の概算）";
+      el.dataset.budget = budgetJpy;
+    }
+    function showConvTotal() {
+      document.getElementById("u-conv").textContent = currentId ? "この会話 約" + yen(convTotal) + "円" : "";
+    }
+    async function loadUsage() {
+      try {
+        const u = await api("GET", "/api/usage");
+        showMonth(u.month_jpy, u.budget_jpy);
+        const bill = document.getElementById("u-bill");
+        if (u.aws_bill_jpy !== null) {
+          const t = u.aws_bill_updated_at ? u.aws_bill_updated_at.slice(5, 16).replace("-", "/").replace("T", " ") : "";
+          bill.textContent = "AWS 請求額 " + u.aws_bill_jpy.toLocaleString("ja-JP") + "円（" + t + " 時点）";
+        } else {
+          bill.textContent = "AWS 請求額：まだ取得していません";
+        }
+      } catch (err) {
+        document.getElementById("u-month").textContent = "使用料を読み込めませんでした";
+      }
+    }
+    // 回答の下に「約0.85円 · モデル名」を小さく表示する
+    function addMeta(row, costJpy, modelName, text, agentName, toolsUsed) {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "約" + yen(costJpy) + "円"
+        + (agentName ? " · 🤖 " + agentName : "")
+        + (modelName ? " · " + modelName : "")
+        + (toolsUsed && toolsUsed.length ? " · 🔧 " + toolsUsed.join("、") : "");
+      if (text) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.textContent = "💾 保存";
+        save.title = "この回答を Markdown ファイルとして保存";
+        save.onclick = () => saveAnswer(text, save);
+        meta.appendChild(save);
+      }
+      row.after(meta);
+    }
+
+    // ---- プロジェクト ----
+    let projectsCache = [];
+    const projSel = document.getElementById("project");
+    const projEdit = document.getElementById("projedit");
+    const pdlg = document.getElementById("pdlg");
+    let editing = null;  // 編集中のプロジェクト（新規なら null）
+
+    function currentProject() {
+      const v = projSel.value;
+      return v && v !== "__new" ? v : null;
+    }
+    function showProjectLabel(pid) {
+      const p = projectsCache.find((x) => x.id === pid);
+      document.getElementById("u-proj").textContent = p ? "📁 " + p.name : "";
+    }
+    async function loadProjects(selectId) {
+      try {
+        const data = await api("GET", "/api/projects");
+        projectsCache = data.projects;
+      } catch (err) {
+        projectsCache = [];
+      }
+      projSel.innerHTML = "";
+      const all = document.createElement("option");
+      all.value = ""; all.textContent = "すべての会話";
+      projSel.appendChild(all);
+      for (const p of projectsCache) {
+        const o = document.createElement("option");
+        o.value = p.id; o.textContent = "📁 " + p.name;
+        projSel.appendChild(o);
+      }
+      const add = document.createElement("option");
+      add.value = "__new"; add.textContent = "＋ 新しいプロジェクト…";
+      projSel.appendChild(add);
+      projSel.value = projectsCache.some((p) => p.id === selectId) ? selectId : "";
+      projSel.dataset.prev = projSel.value;
+      projEdit.disabled = !currentProject();
+    }
+    projSel.addEventListener("change", () => {
+      if (projSel.value === "__new") {
+        projSel.value = projSel.dataset.prev || "";
+        openProjectDialog(null);
+        return;
+      }
+      projSel.dataset.prev = projSel.value;
+      projEdit.disabled = !currentProject();
+      newConv();
+      loadList();
+    });
+    projEdit.addEventListener("click", () => {
+      const p = projectsCache.find((x) => x.id === currentProject());
+      if (p) openProjectDialog(p);
+    });
+
+    async function openProjectDialog(p) {
+      editing = p;
+      document.getElementById("ptitle").textContent = p ? "プロジェクトの設定" : "新しいプロジェクト";
+      document.getElementById("pname").value = p ? p.name : "";
+      document.getElementById("pinst").value = p ? p.instructions : "";
+      document.getElementById("pdelete").style.display = p ? "" : "none";
+      fillAgentOptions(document.getElementById("pagent"), p ? p.default_agent_id : "", "なし");
+      const box = document.getElementById("pfiles");
+      box.textContent = "読み込み中…";
+      pdlg.showModal();
+      let list = [];
+      try { list = (await api("GET", "/api/files")).files; } catch (err) { box.textContent = err.message; return; }
+      box.innerHTML = "";
+      if (list.length === 0) box.textContent = "まだファイルはありません（左の「ファイル」タブや 📎 でアップロードできます）";
+      const chosen = new Set(p ? p.file_ids : []);
+      for (const f of list) {
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = f.id; cb.checked = chosen.has(f.id);
+        cb.onchange = () => {
+          if (box.querySelectorAll("input:checked").length > 5) { cb.checked = false; alert("参考ファイルは 5 件までです。"); }
+        };
+        const span = document.createElement("span");
+        span.textContent = f.name + "（" + sizeText(f.size) + "）";
+        label.append(cb, span);
+        box.appendChild(label);
+      }
+    }
+    document.getElementById("pcancel").addEventListener("click", () => pdlg.close());
+    document.getElementById("pform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById("pname").value.trim(),
+        instructions: document.getElementById("pinst").value.trim(),
+        file_ids: Array.from(document.querySelectorAll("#pfiles input:checked")).map((c) => c.value),
+        default_agent_id: document.getElementById("pagent").value,
+      };
+      try {
+        let id;
+        if (editing) {
+          await api("PATCH", "/api/projects/" + editing.id, body);
+          id = editing.id;
+        } else {
+          id = (await api("POST", "/api/projects", body)).project.id;
+        }
+        pdlg.close();
+        await loadProjects(id);
+        if (!editing) { newConv(); loadList(); } else { showProjectLabel(currentProject()); }
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+    document.getElementById("pdelete").addEventListener("click", async () => {
+      if (!editing) return;
+      if (!confirm("プロジェクト「" + editing.name + "」を削除しますか？\n中の会話は消えずに「すべての会話」に残ります。")) return;
+      try {
+        await api("DELETE", "/api/projects/" + editing.id);
+        pdlg.close();
+        await loadProjects("");
+        newConv();
+        loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    // ---- エージェント ----
+    let agentsCache = [], toolbox = [];
+    const agentSel = document.getElementById("agent");
+    const agentsList = document.getElementById("agentslist");
+    const adlg = document.getElementById("adlg");
+    let editingAgent = null;
+
+    function fillAgentOptions(sel, selected, noneLabel) {
+      sel.innerHTML = "";
+      const none = document.createElement("option");
+      none.value = ""; none.textContent = noneLabel;
+      sel.appendChild(none);
+      const auto = document.createElement("option");
+      auto.value = "auto"; auto.textContent = "🧭 おまかせ（自動振り分け）";
+      auto.title = "質問の内容を見て、ふさわしいエージェントに自動で任せます";
+      sel.appendChild(auto);
+      for (const a of agentsCache) {
+        const o = document.createElement("option");
+        o.value = a.id; o.textContent = "🤖 " + a.name;
+        o.title = a.description;
+        sel.appendChild(o);
+      }
+      sel.value = selected === "auto" || agentsCache.some((a) => a.id === selected) ? selected : "";
+    }
+    function currentAgent() {
+      return agentsCache.find((a) => a.id === agentSel.value) || null;
+    }
+    // エージェントを選んだら、モデルはエージェントの設定に合わせる（選べなくする）
+    function applyAgent() {
+      const a = currentAgent();
+      if (a) setModel(a.model_id);
+      modelSel.disabled = !!a;
+      modelSel.title = a ? "モデルはエージェントの設定で決まります" : "使うモデル";
+    }
+    function setAgent(id) {
+      agentSel.value = id === "auto" || agentsCache.some((a) => a.id === id) ? id : "";
+      applyAgent();
+    }
+    agentSel.addEventListener("change", applyAgent);
+
+    async function loadAgents() {
+      try {
+        const data = await api("GET", "/api/agents");
+        agentsCache = data.agents;
+        toolbox = data.toolbox;
+      } catch (err) {
+        agentsCache = [];
+      }
+      const keep = agentSel.value;
+      fillAgentOptions(agentSel, keep, "エージェントなし");
+      applyAgent();
+      renderAgentsList();
+    }
+    function renderAgentsList() {
+      agentsList.innerHTML = "";
+      const add = document.createElement("li");
+      add.className = "add"; add.textContent = "＋ 新しいエージェント";
+      add.onclick = () => openAgentDialog(null);
+      agentsList.appendChild(add);
+      for (const a of agentsCache) {
+        const li = document.createElement("li");
+        const t = document.createElement("span");
+        t.className = "t"; t.textContent = "🤖 " + a.name;
+        t.title = a.description || a.name;
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const use = document.createElement("button");
+        use.type = "button"; use.textContent = "💬"; use.title = "このエージェントで新しい会話";
+        use.onclick = () => { newConv(); setAgent(a.id); };
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎"; ed.title = "編集";
+        ed.onclick = () => openAgentDialog(a);
+        const cp = document.createElement("button");
+        cp.type = "button"; cp.textContent = "⧉"; cp.title = "コピー";
+        cp.onclick = async () => {
+          try { await api("POST", "/api/agents/" + a.id + "/copy"); await loadAgents(); } catch (err) { alert(err.message); }
+        };
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = async () => {
+          if (!confirm("エージェント「" + a.name + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+          try { await api("DELETE", "/api/agents/" + a.id); await loadAgents(); } catch (err) { alert(err.message); }
+        };
+        ops.append(use, ed, cp, del);
+        li.append(t, ops);
+        agentsList.appendChild(li);
+      }
+    }
+    function openAgentDialog(a) {
+      editingAgent = a;
+      document.getElementById("atitle").textContent = a ? "エージェントの設定" : "新しいエージェント";
+      document.getElementById("aname").value = a ? a.name : "";
+      document.getElementById("adesc").value = a ? a.description : "";
+      document.getElementById("ainst").value = a ? a.instructions : "";
+      document.getElementById("adelete").style.display = a ? "" : "none";
+      const ms = document.getElementById("amodel");
+      fillModelOptions(ms, (m) => m.name + "（賢さ" + stars(m.intelligence) + " 速さ" + stars(m.speed) + "）");
+      ms.value = a && MODELS.some((m) => m.id === a.model_id) ? a.model_id : DEFAULT_MODEL;
+      const box = document.getElementById("atools");
+      box.innerHTML = "";
+      for (const t of toolbox) {
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = t.key; cb.checked = a ? a.tools.includes(t.key) : false;
+        const span = document.createElement("span");
+        span.textContent = t.label;
+        const small = document.createElement("small");
+        small.textContent = t.description;
+        span.appendChild(small);
+        label.append(cb, span);
+        box.appendChild(label);
+      }
+      adlg.showModal();
+      fillChecks("askills", "/api/skills", "skills", a ? a.skills : [], 20,
+        (sk) => [sk.name, sk.description], "まだスキルはありません（「スキル」タブで作れます）");
+      fillChecks("aknow", "/api/files", "files", a ? a.knowledge : [], 30,
+        (f) => [f.name, sizeText(f.size)], "まだファイルはありません（📎 や「ファイル」タブでアップロードできます）");
+    }
+    // チェックボックスの一覧を作る（スキルやナレッジの選択用）
+    async function fillChecks(boxId, url, key, chosenIds, max, describe, emptyText) {
+      const box = document.getElementById(boxId);
+      box.textContent = "読み込み中…";
+      let items = [];
+      try { items = (await api("GET", url))[key]; } catch (err) { box.textContent = err.message; return; }
+      box.innerHTML = "";
+      if (items.length === 0) { box.textContent = emptyText; return; }
+      const chosen = new Set(chosenIds);
+      for (const it of items) {
+        const [title, sub] = describe(it);
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = it.id; cb.checked = chosen.has(it.id);
+        cb.onchange = () => {
+          if (box.querySelectorAll("input:checked").length > max) { cb.checked = false; alert(max + " 件までです。"); }
+        };
+        const span = document.createElement("span");
+        span.textContent = title;
+        if (sub) { const small = document.createElement("small"); small.textContent = sub; span.appendChild(small); }
+        label.append(cb, span);
+        box.appendChild(label);
+      }
+    }
+    document.getElementById("acancel").addEventListener("click", () => adlg.close());
+    document.getElementById("aform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById("aname").value.trim(),
+        description: document.getElementById("adesc").value.trim(),
+        instructions: document.getElementById("ainst").value.trim(),
+        model_id: document.getElementById("amodel").value,
+        tools: Array.from(document.querySelectorAll("#atools input:checked")).map((c) => c.value),
+        skills: Array.from(document.querySelectorAll("#askills input:checked")).map((c) => c.value),
+        knowledge: Array.from(document.querySelectorAll("#aknow input:checked")).map((c) => c.value),
+      };
+      try {
+        if (editingAgent) await api("PATCH", "/api/agents/" + editingAgent.id, body);
+        else await api("POST", "/api/agents", body);
+        adlg.close();
+        await loadAgents();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+    document.getElementById("adelete").addEventListener("click", async () => {
+      if (!editingAgent) return;
+      if (!confirm("エージェント「" + editingAgent.name + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+      try {
+        await api("DELETE", "/api/agents/" + editingAgent.id);
+        adlg.close();
+        await loadAgents();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    // ---- スキル ----
+    const skillsList = document.getElementById("skillslist");
+    const sdlg = document.getElementById("sdlg");
+    let editingSkill = null;
+    async function loadSkills() {
+      let items = [];
+      try { items = (await api("GET", "/api/skills")).skills; } catch (err) { alert(err.message); }
+      skillsList.innerHTML = "";
+      const add = document.createElement("li");
+      add.className = "add"; add.textContent = "＋ 新しいスキル";
+      add.onclick = () => openSkillDialog(null);
+      skillsList.appendChild(add);
+      for (const sk of items) {
+        const li = document.createElement("li");
+        const t = document.createElement("span");
+        t.className = "t"; t.textContent = "📘 " + sk.name; t.title = sk.description || sk.name;
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎"; ed.title = "編集";
+        ed.onclick = () => openSkillDialog(sk);
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = () => deleteSkill(sk);
+        ops.append(ed, del);
+        li.append(t, ops);
+        skillsList.appendChild(li);
+      }
+    }
+    function openSkillDialog(sk) {
+      editingSkill = sk;
+      document.getElementById("stitle").textContent = sk ? "スキルの編集" : "新しいスキル";
+      document.getElementById("sname").value = sk ? sk.name : "";
+      document.getElementById("sdesc").value = sk ? sk.description : "";
+      document.getElementById("sbody").value = sk ? sk.body : "";
+      document.getElementById("sdelete").style.display = sk ? "" : "none";
+      sdlg.showModal();
+    }
+    async function deleteSkill(sk) {
+      if (!confirm("スキル「" + sk.name + "」を削除しますか？\nこの操作は元に戻せません。")) return false;
+      try { await api("DELETE", "/api/skills/" + sk.id); await loadSkills(); return true; }
+      catch (err) { alert(err.message); return false; }
+    }
+    document.getElementById("scancel").addEventListener("click", () => sdlg.close());
+    document.getElementById("sdelete").addEventListener("click", async () => {
+      if (editingSkill && await deleteSkill(editingSkill)) sdlg.close();
+    });
+    document.getElementById("sform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById("sname").value.trim(),
+        description: document.getElementById("sdesc").value.trim(),
+        body: document.getElementById("sbody").value.trim(),
+      };
+      try {
+        if (editingSkill) await api("PATCH", "/api/skills/" + editingSkill.id, body);
+        else await api("POST", "/api/skills", body);
+        sdlg.close();
+        await loadSkills();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    // ---- バトラー ----
+    const bdlg = document.getElementById("bdlg");
+    const brdlg = document.getElementById("brdlg");
+    let lastBriefing = null;
+    function showBriefingButton(b) {
+      lastBriefing = b;
+      document.getElementById("u-brief").hidden = !b;
+    }
+    async function loadButler() {
+      try {
+        const st = await api("GET", "/api/butler");
+        showBriefingButton(st.last_briefing);
+        return st;
+      } catch (err) { return null; }
+    }
+    function openBriefing(b, emailed) {
+      document.getElementById("btext").textContent = b.text;
+      document.getElementById("binfo").textContent = (b.created_at ? b.created_at.replace("T", " ") + " に作成" : "")
+        + (emailed ? "　・　メールにも送りました" : "");
+      brdlg.showModal();
+    }
+    document.getElementById("u-brief").addEventListener("click", () => { if (lastBriefing) openBriefing(lastBriefing); });
+    document.getElementById("brclose").addEventListener("click", () => brdlg.close());
+    document.getElementById("bremail").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try {
+        const r = await api("POST", "/api/butler/briefing", { email: true });
+        showBriefingButton({ text: r.text, created_at: "" });
+        openBriefing({ text: r.text, created_at: "" }, r.emailed);
+        if (!r.emailed) alert("メールの送り先がまだ設定されていません（SNS の登録が必要です）。");
+      } catch (err) { alert(err.message); }
+      e.target.disabled = false;
+    });
+    document.getElementById("butlerbtn").addEventListener("click", async () => {
+      const st = await loadButler();
+      if (!st) { alert("バトラーの設定を読み込めませんでした。"); return; }
+      const sel = document.getElementById("barea");
+      sel.innerHTML = "<option>読み込み中…</option>";
+      document.getElementById("blines").value = st.lines.join(", ");
+      document.getElementById("bkw").value = st.keywords.join(", ");
+      document.getElementById("bon").checked = st.notify_enabled;
+      document.getElementById("btime").value = st.notify_time;
+      const od = document.getElementById("bodpt");
+      od.textContent = st.odpt_ready ? "✓ 電車の運行情報が使えます" : "※ 電車の運行情報は、公共交通オープンデータセンターのキーを登録すると使えます";
+      od.className = "hint2 " + (st.odpt_ready ? "status-ok" : "status-ng");
+      const ml = document.getElementById("bmail");
+      ml.textContent = st.email_ready
+        ? "メールは SNS に登録したアドレスに届きます（登録の確認メールの承認が必要です）"
+        : "※ メールの送り先が未設定です";
+      renderTrips(st.trips || []);
+      const k = st.keys || {};
+      document.getElementById("bkeys").textContent =
+        "お店探し（ホットペッパー）：" + (k.hotpepper ? "✓ 使えます" : "キー未登録")
+        + "　／　商品・ホテル探し（楽天）：" + (k.rakuten ? "✓ 使えます" : "キー未登録");
+      const tday = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+      document.getElementById("tstart").value = tday;
+      document.getElementById("tend").value = tday;
+      document.getElementById("tplace").value = "";
+      const tarea = document.getElementById("tarea");
+      tarea.innerHTML = "";
+      bdlg.showModal();
+      try {
+        const list = (await api("GET", "/api/butler/areas")).areas;
+        sel.innerHTML = "";
+        for (const a of list) {
+          const o = document.createElement("option");
+          o.value = a.code; o.textContent = a.name;
+          sel.appendChild(o);
+          const o2 = document.createElement("option");
+          o2.value = o2.textContent = a.name;
+          tarea.appendChild(o2);
+        }
+        sel.value = st.area_code;
+        tarea.value = st.area_name;
+      } catch (err) { sel.innerHTML = "<option>" + err.message + "</option>"; }
+    });
+    document.getElementById("bcancel").addEventListener("click", () => bdlg.close());
+    function renderTrips(trips) {
+      const ul = document.getElementById("btrips");
+      ul.innerHTML = "";
+      if (!trips.length) {
+        const li = document.createElement("li");
+        li.innerHTML = '<span class="hint2">予定はありません（チャットでバトラーに「来週水曜に大阪出張」と伝えても登録できます）</span>';
+        ul.appendChild(li);
+        return;
+      }
+      for (const t of trips) {
+        const li = document.createElement("li");
+        const span = document.createElement("span");
+        const d = (x) => x.slice(5).replace("-", "/");
+        span.textContent = "🧳 " + d(t.start) + (t.end !== t.start ? "〜" + d(t.end) : "") + "　" + t.area_name
+          + (t.place ? "　" + t.place : "") + (t.note ? "（" + t.note + "）" : "");
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "取り消す";
+        del.addEventListener("click", async () => {
+          if (!confirm("この出張の予定を取り消しますか？")) return;
+          try { renderTrips((await api("DELETE", "/api/trips/" + t.id)).trips); } catch (err) { alert(err.message); }
+        });
+        li.append(span, del);
+        ul.appendChild(li);
+      }
+    }
+    document.getElementById("taddbtn").addEventListener("click", async () => {
+      try {
+        const r = await api("POST", "/api/trips", {
+          start: document.getElementById("tstart").value,
+          end: document.getElementById("tend").value,
+          area_name: document.getElementById("tarea").value,
+          place: document.getElementById("tplace").value,
+        });
+        renderTrips(r.trips);
+        document.getElementById("tplace").value = "";
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("bform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api("PUT", "/api/butler", {
+          area_code: document.getElementById("barea").value,
+          lines: document.getElementById("blines").value,
+          keywords: document.getElementById("bkw").value,
+          notify_enabled: document.getElementById("bon").checked,
+          notify_time: document.getElementById("btime").value,
+        });
+        bdlg.close();
+        if (r.agent_created) {
+          await loadAgents();
+          alert("「バトラー」のエージェントを作りました。エージェントの選択から使えます。");
+        }
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("bnow").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = "作っています…（20秒ほど）";
+      try {
+        const r = await api("POST", "/api/butler/briefing", { email: false });
+        bdlg.close();
+        showBriefingButton({ text: r.text, created_at: "" });
+        openBriefing({ text: r.text, created_at: "" });
+        loadUsage();
+      } catch (err) { alert(err.message); }
+      e.target.disabled = false;
+      e.target.textContent = "今すぐお知らせを作る";
+    });
+
+    // ---- マイクで入力（ブラウザの音声認識。Chrome・Edge・iPhone の Safari で使える） ----
+    (function () {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const micBtn = document.getElementById("mic");
+      if (!SR) return;  // 使えないブラウザ（Firefox など）では、ボタンを出さない
+      micBtn.hidden = false;
+      const input = document.getElementById("input");
+      let rec = null, base = "";
+      function stop() { if (rec) rec.stop(); }
+      micBtn.addEventListener("click", () => {
+        if (rec) { stop(); return; }
+        rec = new SR();
+        rec.lang = "ja-JP";
+        rec.interimResults = true;   // 話している途中の文字も出す
+        rec.continuous = true;       // 止めるまで聞き続ける
+        base = input.value ? input.value.replace(/\s*$/, "") + " " : "";
+        rec.onresult = (e) => {
+          let fixed = "", temp = "";
+          for (const r of e.results) (r.isFinal ? (fixed += r[0].transcript) : (temp += r[0].transcript));
+          input.value = base + fixed + temp;
+          input.dispatchEvent(new Event("input"));
+        };
+        rec.onerror = (e) => {
+          if (e.error === "not-allowed" || e.error === "service-not-allowed")
+            alert("マイクが許可されていません。アドレスバーの左のマークから、マイクを「許可」にしてください。");
+          else if (e.error !== "no-speech" && e.error !== "aborted") alert("音声入力でエラーが起きました（" + e.error + "）。");
+        };
+        rec.onend = () => { rec = null; micBtn.classList.remove("on"); micBtn.textContent = "🎤"; input.focus(); };
+        try {
+          rec.start();
+          micBtn.classList.add("on"); micBtn.textContent = "⏹";
+        } catch (err) { rec = null; alert("音声入力を始められませんでした。"); }
+      });
+      document.getElementById("form").addEventListener("submit", stop);
+    })();
+
+    // ---- 通訳（v16）：話す→訳す→読み上げ。交互の会話と、文字の翻訳にも使える ----
+    (function () {
+      const dlg = document.getElementById("itdlg");
+      const log = document.getElementById("itlog");
+      const live = document.getElementById("itlive");
+      const partnerSel = document.getElementById("itpartner");
+      const speakChk = document.getElementById("itspeak");
+      const meBtn = document.getElementById("itme");
+      const themBtn = document.getElementById("itthem");
+      const costEl = document.getElementById("itcost");
+      const LANG = { ja: ["日本語", "ja-JP"], en: ["英語", "en-US"], zh: ["中国語", "zh-CN"], ko: ["韓国語", "ko-KR"] };
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let rec = null, recWho = "", total = 0;
+
+      try {  // 前回の設定（この端末だけ）
+        const saved = JSON.parse(localStorage.getItem("nai.interpret") || "{}");
+        if (saved.partner && LANG[saved.partner]) partnerSel.value = saved.partner;
+        if (saved.speak === false) speakChk.checked = false;
+      } catch (e) { /* 使えないときは初期値のまま */ }
+      function saveSettings() {
+        try { localStorage.setItem("nai.interpret", JSON.stringify({ partner: partnerSel.value, speak: speakChk.checked })); }
+        catch (e) { /* 保存できなくても動く */ }
+      }
+      function labels() {
+        themBtn.textContent = (rec && recWho === "them") ? "⏹ 止める" : "🎤 相手（" + LANG[partnerSel.value][0] + "）";
+        meBtn.textContent = (rec && recWho === "me") ? "⏹ 止める" : "🎤 わたし（日本語）";
+      }
+      partnerSel.addEventListener("change", () => { saveSettings(); labels(); });
+      speakChk.addEventListener("change", () => { saveSettings(); if (!speakChk.checked) speechSynthesis.cancel(); });
+
+      function speak(text, lang) {
+        if (!speakChk.checked || !window.speechSynthesis || !text) return;
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = lang;
+        const v = speechSynthesis.getVoices().find((x) => x.lang.replace("_", "-").startsWith(lang.slice(0, 2)));
+        if (v) u.voice = v;
+        speechSynthesis.speak(u);
+      }
+      function unlockSpeech() {  // iPhone は、ボタンを押した時に一度話させておかないと、後で読み上げない
+        try { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) { /* 無視 */ }
+      }
+
+      function addRow(who, src, dst, lang) {
+        const row = document.createElement("div");
+        row.className = "itrow " + who;
+        const s = document.createElement("div"); s.className = "src"; s.textContent = src;
+        const d = document.createElement("div"); d.className = "dst"; d.textContent = dst;
+        const b = document.createElement("button"); b.type = "button"; b.title = "もう一度読み上げる"; b.textContent = "🔊";
+        b.addEventListener("click", () => { const keep = speakChk.checked; speakChk.checked = true; speak(dst, lang); speakChk.checked = keep; });
+        d.appendChild(b);
+        row.append(s, d);
+        log.appendChild(row);
+        log.scrollTop = log.scrollHeight;
+        return row;
+      }
+
+      async function translate(who, text, to) {
+        text = text.trim();
+        if (!text) return;
+        live.textContent = "訳しています…";
+        try {
+          const r = await api("POST", "/api/butler/translate", { text, to, partner: partnerSel.value });
+          live.textContent = "";
+          addRow(who, text, r.text, r.speech_lang);
+          speak(r.text, r.speech_lang);
+          total += r.cost_jpy || 0;
+          costEl.textContent = "この通訳の料金：約 " + total.toFixed(2) + " 円";
+        } catch (err) { live.textContent = ""; alert(err.message); }
+      }
+
+      function listen(who) {
+        if (rec) { const same = recWho === who; rec.stop(); if (same) return; }
+        unlockSpeech();
+        speechSynthesis.cancel();  // 読み上げ中の声を拾わないように止める
+        const r = new SR();
+        r.lang = who === "me" ? "ja-JP" : LANG[partnerSel.value][1];
+        r.interimResults = true;
+        r.continuous = false;  // 話し終わると自動で止まり、すぐ訳す
+        let finalText = "";
+        r.onresult = (e) => {
+          let fixed = "", temp = "";
+          for (const x of e.results) (x.isFinal ? (fixed += x[0].transcript) : (temp += x[0].transcript));
+          finalText = fixed || temp;
+          live.textContent = "🎤 " + (fixed + temp);
+        };
+        r.onerror = (e) => {
+          if (e.error === "not-allowed" || e.error === "service-not-allowed")
+            alert("マイクが許可されていません。アドレスバーの左のマークから、マイクを「許可」にしてください。");
+          else if (e.error !== "no-speech" && e.error !== "aborted") alert("音声入力でエラーが起きました（" + e.error + "）。");
+        };
+        r.onend = () => {
+          if (rec === r) { rec = null; recWho = ""; }
+          meBtn.classList.remove("on"); themBtn.classList.remove("on"); labels();
+          live.textContent = "";
+          if (finalText) translate(who, finalText, who === "me" ? partnerSel.value : "ja");
+        };
+        try {
+          r.start();
+          rec = r; recWho = who;
+          (who === "me" ? meBtn : themBtn).classList.add("on");
+          labels();
+          live.textContent = "🎤 どうぞ話してください…";
+        } catch (err) { alert("音声入力を始められませんでした。"); }
+      }
+
+      if (SR) {
+        meBtn.addEventListener("click", () => listen("me"));
+        themBtn.addEventListener("click", () => listen("them"));
+      } else {
+        document.getElementById("itmics").hidden = true;
+        document.getElementById("itnomic").hidden = false;
+      }
+      document.getElementById("itgo").addEventListener("click", async (e) => {
+        const ta = document.getElementById("ittext");
+        unlockSpeech();
+        e.target.disabled = true;
+        await translate("me", ta.value, "auto");
+        e.target.disabled = false;
+        ta.value = "";
+      });
+      document.getElementById("itclear").addEventListener("click", () => { log.innerHTML = ""; });
+      function open() { labels(); dlg.showModal(); }
+      document.getElementById("itbtn").addEventListener("click", open);
+      document.getElementById("bit").addEventListener("click", () => { document.getElementById("bdlg").close(); open(); });
+      function close() { if (rec) rec.stop(); if (window.speechSynthesis) speechSynthesis.cancel(); }
+      document.getElementById("itclose").addEventListener("click", () => dlg.close());
+      dlg.addEventListener("close", close);
+      if (window.speechSynthesis) speechSynthesis.getVoices();  // 声の一覧を先に読み込んでおく
+    })();
+
+    // ---- 予定（Google カレンダー）と TODO（v14） ----
+    const caldlg = document.getElementById("caldlg");
+    let calMonth = "", calData = null, calSel = "";
+    const ymd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const todayStr = () => ymd(new Date());
+    function calItems(day) {
+      const out = [];
+      for (const e of calData.events) {
+        const s = e.start.slice(0, 10), en = e.end.slice(0, 10);
+        if (s <= day && day <= en) out.push({ kind: "ev", text: (e.all_day ? "" : e.start.slice(11, 16) + " ") + e.title, ev: e });
+      }
+      for (const t of calData.trips) {
+        if (t.start <= day && day <= t.end) out.push({ kind: "trip", text: "🧳 " + t.area_name + (t.place ? " " + t.place : "") });
+      }
+      for (const t of calData.todos) {
+        if (!t.done && t.due === day) out.push({ kind: "due", text: "✅ " + t.title });
+      }
+      return out;
+    }
+    function renderCal() {
+      const [y, m] = calMonth.split("-").map(Number);
+      document.getElementById("calmonth").textContent = y + "年" + m + "月";
+      const warn = document.getElementById("calwarn");
+      warn.innerHTML = "";
+      if (!calData.google.ready || calData.error) {
+        const d = document.createElement("div"); d.className = "gwarn";
+        d.textContent = calData.error || "Google カレンダーが未接続です。つなぐと、ここに予定が出て、バトラーに「明日10時に歯医者」と話すだけで登録できます。";
+        if (calData.google.service_account) d.textContent += "　共有先（サービスアカウント）：" + calData.google.service_account;
+        warn.appendChild(d);
+      }
+      const grid = document.getElementById("calgrid");
+      grid.innerHTML = "";
+      ["日", "月", "火", "水", "木", "金", "土"].forEach((w, i) => {
+        const c = document.createElement("div"); c.className = "wd" + (i === 0 ? " sun" : i === 6 ? " sat" : ""); c.textContent = w; grid.appendChild(c);
+      });
+      const first = new Date(y, m - 1, 1);
+      const start = new Date(y, m - 1, 1 - first.getDay());
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+        if (i >= 35 && d.getMonth() !== m - 1) break;
+        const day = ymd(d);
+        const cell = document.createElement("div");
+        cell.className = "day" + (d.getMonth() !== m - 1 ? " out" : "") + (day === todayStr() ? " today" : "")
+          + (d.getDay() === 0 ? " sun" : d.getDay() === 6 ? " sat" : "") + (day === calSel ? " sel" : "");
+        cell.innerHTML = '<span class="dn"></span>';
+        cell.querySelector(".dn").textContent = d.getDate();
+        for (const it of calItems(day).slice(0, 4)) {
+          const e = document.createElement("span"); e.className = "ev" + (it.kind === "ev" ? "" : " " + it.kind); e.textContent = it.text;
+          cell.appendChild(e);
+        }
+        cell.addEventListener("click", () => { calSel = day; renderCal(); });
+        grid.appendChild(cell);
+      }
+      renderDay();
+      renderTodos();
+    }
+    function renderDay() {
+      const box = document.getElementById("calday");
+      box.innerHTML = "";
+      if (!calSel) { box.innerHTML = '<span class="hint2">日付を押すと、その日の予定が出て、予定を追加できます。</span>'; return; }
+      const head = document.createElement("b"); head.textContent = calSel.replace(/-/g, "/") + " の予定"; box.appendChild(head);
+      const items = calItems(calSel);
+      if (!items.length) { const p = document.createElement("div"); p.className = "hint2"; p.textContent = "予定はありません"; box.appendChild(p); }
+      for (const it of items) {
+        const row = document.createElement("div"); row.className = "it";
+        const sp = document.createElement("span"); sp.textContent = it.text + (it.ev && it.ev.location ? "（" + it.ev.location + "）" : "");
+        row.appendChild(sp);
+        if (it.ev) {
+          const del = document.createElement("button"); del.type = "button"; del.textContent = "🗑"; del.title = "Google カレンダーから消す";
+          del.addEventListener("click", async () => {
+            if (!confirm("「" + it.ev.title + "」を Google カレンダーから消しますか？")) return;
+            try { await api("DELETE", "/api/schedule/events/" + encodeURIComponent(it.ev.id)); await loadCal(calMonth); } catch (err) { alert(err.message); }
+          });
+          row.appendChild(del);
+        }
+        box.appendChild(row);
+      }
+      if (calData.google.ready) {
+        const f = document.createElement("div"); f.id = "calform";
+        f.innerHTML = '<input type="text" maxlength="200" placeholder="予定の名前"><input type="time" title="始まり（空なら終日）">'
+          + '<input type="time" title="終わり（空なら1時間）"><input type="text" maxlength="200" placeholder="場所（任意）" style="max-width:140px"><button type="button">追加</button>';
+        const [title, t1, t2, place] = f.querySelectorAll("input");
+        f.querySelector("button").addEventListener("click", async () => {
+          if (!title.value.trim()) { title.focus(); return; }
+          try {
+            await api("POST", "/api/schedule/events", {
+              title: title.value, start: calSel + (t1.value ? " " + t1.value : ""),
+              end: t1.value && t2.value ? calSel + " " + t2.value : "", location: place.value });
+            await loadCal(calMonth);
+          } catch (err) { alert(err.message); }
+        });
+        box.appendChild(f);
+      }
+    }
+    function renderTodos() {
+      const ul = document.getElementById("tdlist");
+      ul.innerHTML = "";
+      const today = todayStr();
+      if (!calData.todos.length) { const li = document.createElement("li"); li.className = "hint2"; li.textContent = "TODO はありません"; ul.appendChild(li); }
+      for (const t of calData.todos) {
+        const li = document.createElement("li"); if (t.done) li.className = "done";
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = t.done; cb.title = "終わった";
+        cb.addEventListener("change", () => todoApi("PUT", "/api/todos/" + t.id, { done: cb.checked }));
+        const sp = document.createElement("span"); sp.textContent = t.title;
+        const due = document.createElement("span"); due.className = "dueb" + (!t.done && t.due && t.due < today ? " over" : "");
+        due.textContent = t.due ? t.due.slice(5).replace("-", "/") : "";
+        const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.title = "消す";
+        del.addEventListener("click", () => todoApi("DELETE", "/api/todos/" + t.id));
+        li.append(cb, sp, due, del);
+        ul.appendChild(li);
+      }
+    }
+    async function todoApi(method, url, body) {
+      try { calData.todos = (await api(method, url, body)).todos; renderCal(); } catch (err) { alert(err.message); }
+    }
+    async function loadCal(month) {
+      calData = await api("GET", "/api/schedule" + (month ? "?month=" + month : ""));
+      calMonth = calData.month;
+      renderCal();
+    }
+    function shiftCalMonth(n) {
+      const [y, m] = calMonth.split("-").map(Number);
+      const d = new Date(y, m - 1 + n, 1);
+      loadCal(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")).catch((e) => alert(e.message));
+    }
+    document.getElementById("calbtn").addEventListener("click", async () => {
+      try { calSel = todayStr(); await loadCal(""); caldlg.showModal(); } catch (err) { alert(err.message); }
+    });
+    document.getElementById("calprev").addEventListener("click", () => shiftCalMonth(-1));
+    document.getElementById("calnext").addEventListener("click", () => shiftCalMonth(1));
+    document.getElementById("calclose").addEventListener("click", () => caldlg.close());
+    document.getElementById("tdadd").addEventListener("click", async () => {
+      const ti = document.getElementById("tdtitle");
+      if (!ti.value.trim()) { ti.focus(); return; }
+      await todoApi("POST", "/api/todos", { title: ti.value, due: document.getElementById("tddue").value });
+      ti.value = ""; document.getElementById("tddue").value = "";
+    });
+    document.getElementById("tdtitle").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); document.getElementById("tdadd").click(); }
+    });
+
+    // ---- AIデジタル部 ----
+    const ddlg = document.getElementById("ddlg");
+    const mdlg = document.getElementById("mdlg");
+    let deptMembers = [];
+    let editingMember = null;
+
+    // 部員のアイコン（イラスト風の似顔絵を、絵柄の設定から SVG で描く）
+    function avatarSvg(look) {
+      const L = look || {};
+      const hair = L.hair_color || "#333", skin = L.skin || "#f2c9a0";
+      const back = {
+        long: `<path d="M24 44 Q24 18 50 18 Q76 18 76 44 L79 80 L21 80 Z" fill="${hair}"/>`,
+        twin: `<circle cx="20" cy="54" r="10" fill="${hair}"/><circle cx="80" cy="54" r="10" fill="${hair}"/>`,
+        ponytail: `<ellipse cx="78" cy="40" rx="9" ry="16" fill="${hair}" transform="rotate(25 78 40)"/>`,
+        bun: `<circle cx="50" cy="15" r="10" fill="${hair}"/>`,
+        bob: `<path d="M23 56 Q20 18 50 18 Q80 18 77 56 Z" fill="${hair}"/>`,
+      }[L.hair] || "";
+      const bangs = `M27 44 Q26 20 50 20 Q74 20 73 44 Q70 32 62 30 Q50 36 38 30 Q30 32 27 44Z`;
+      const front = {
+        short: `M27 42 Q26 20 50 20 Q74 20 73 42 Q66 30 50 30 Q34 30 27 42 Z`,
+        side: `M27 44 Q26 20 52 20 Q76 22 73 40 Q60 26 40 34 Q32 38 27 44Z`,
+        long: bangs, ponytail: bangs, twin: bangs,
+        bob: `M27 46 Q26 20 50 20 Q74 20 73 46 Q68 30 50 30 Q32 30 27 46Z`,
+        buzz: `M28 40 Q28 22 50 22 Q72 22 72 40 Q64 32 50 32 Q36 32 28 40Z`,
+        bun: `M27 42 Q26 22 50 22 Q74 22 73 42 Q66 31 50 31 Q34 31 27 42 Z`,
+        spiky: `M27 42 L29 24 L37 29 L43 15 L50 27 L58 14 L63 27 L72 21 L73 42 Q62 32 50 32 Q38 32 27 42Z`,
+      }[L.hair] || bangs;
+      const items = {
+        glasses: `<g fill="none" stroke="#1f2937" stroke-width="1.6"><circle cx="41" cy="48" r="6"/><circle cx="59" cy="48" r="6"/><path d="M47 48 L53 48"/></g>`,
+        headphones: `<path d="M24 46 Q24 13 50 13 Q76 13 76 46" fill="none" stroke="#111827" stroke-width="4"/><rect x="18" y="41" width="9" height="15" rx="3" fill="#ef4444"/><rect x="73" y="41" width="9" height="15" rx="3" fill="#ef4444"/>`,
+        cap: `<path d="M26 33 Q27 13 50 13 Q73 13 74 33 Z" fill="#ef4444"/><path d="M50 30 L84 31 Q83 36 66 35 L50 34Z" fill="#b91c1c"/>`,
+        helmet: `<path d="M24 36 Q24 11 50 11 Q76 11 76 36 Z" fill="#facc15"/><rect x="21" y="33" width="58" height="5" rx="2" fill="#eab308"/>`,
+        towel: `<rect x="26" y="27" width="48" height="6" rx="3" fill="#fff" stroke="#cbd5e1"/>`,
+        tie: `<path d="M44 74 L50 80 L56 74 Z" fill="#fff"/><path d="M48 79 L52 79 L54 93 L50 98 L46 93 Z" fill="#dc2626"/>`,
+      };
+      return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img">
+        <defs><clipPath id="cc"><circle cx="50" cy="50" r="50"/></clipPath></defs>
+        <g clip-path="url(#cc)">
+          <circle cx="50" cy="50" r="50" fill="${L.bg || "#e5e7eb"}"/>
+          ${back}
+          <path d="M16 102 Q18 76 50 74 Q82 76 84 102 Z" fill="#64748b"/>
+          <rect x="44" y="62" width="12" height="13" fill="${skin}"/>
+          <ellipse cx="50" cy="47" rx="22" ry="24" fill="${skin}"/>
+          <path d="${front}" fill="${hair}"/>
+          <circle cx="41" cy="49" r="3" fill="#1f2937"/><circle cx="59" cy="49" r="3" fill="#1f2937"/>
+          <circle cx="42" cy="48" r="1" fill="#fff"/><circle cx="60" cy="48" r="1" fill="#fff"/>
+          <ellipse cx="35" cy="57" rx="4" ry="2" fill="#f9a8d4" opacity=".6"/>
+          <ellipse cx="65" cy="57" rx="4" ry="2" fill="#f9a8d4" opacity=".6"/>
+          <path d="M45 59 Q50 63 55 59" stroke="#7c2d12" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+          ${items[L.item] || ""}
+        </g>
+        <circle cx="83" cy="83" r="11" fill="#fff" stroke="#e7e5e4"/>
+        <text x="83" y="88" font-size="13" text-anchor="middle">${L.badge || ""}</text>
+      </svg>`;
+    }
+    function renderDept(data) {
+      deptMembers = data.members;
+      document.getElementById("dready").hidden = data.ready;
+      const grid = document.getElementById("dgrid");
+      grid.innerHTML = "";
+      for (const m of deptMembers) {
+        const card = document.createElement("div");
+        card.className = "mcard";
+        card.innerHTML = '<div class="top">' + avatarSvg(m.look)
+          + '<div><div class="nm"></div><div class="kn"></div><div class="rl"></div><div class="md"></div></div></div>'
+          + '<div class="say"></div><div class="ps"></div><div class="bt"></div>';
+        card.querySelector(".nm").textContent = m.name;
+        card.querySelector(".kn").textContent = m.kana;
+        card.querySelector(".rl").textContent = m.role;
+        card.querySelector(".md").textContent = m.model_name;
+        card.querySelector(".say").textContent = "「" + m.catchphrase + "」";
+        card.querySelector(".ps").textContent = m.personality;
+        const talk = document.createElement("button");
+        talk.type = "button"; talk.className = "primary"; talk.textContent = "💬 話す";
+        talk.disabled = !m.agent_id;
+        talk.title = m.agent_id ? m.name + "と新しい会話を始める" : "先に「部員を配属する」を押してください";
+        talk.addEventListener("click", async () => {
+          await loadAgents();
+          newConv();
+          setAgent(m.agent_id);
+          ddlg.close();
+          document.getElementById("input").focus();
+        });
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎ 設定";
+        ed.addEventListener("click", () => openMember(m));
+        card.querySelector(".bt").append(talk, ed);
+        grid.appendChild(card);
+      }
+    }
+    function openMember(m) {
+      editingMember = m;
+      document.getElementById("mtitle").textContent = m.role + "：" + m.name;
+      document.getElementById("mname").value = m.name;
+      document.getElementById("mkana").value = m.kana;
+      document.getElementById("mcatch").value = m.catchphrase;
+      document.getElementById("mpers").value = m.personality;
+      const sel = document.getElementById("mmodel");
+      fillModelOptions(sel, (x) => x.name + "（" + x.strengths + "）");
+      sel.value = m.model_id;
+      mdlg.showModal();
+    }
+    document.getElementById("deptbtn").addEventListener("click", async () => {
+      try {
+        renderDept(await api("GET", "/api/dept"));
+        if (currentDeptTab === "projects") await loadProjects();
+        if (currentDeptTab === "talks") await loadTalks();
+        ddlg.showModal();
+      } catch (err) { alert(err.message); }
+    });
+
+    // ---- AIデジタル部：案件（D2） ----
+    const prdlg = document.getElementById("prdlg");
+    const pjdlg = document.getElementById("pjdlg");
+    let currentDeptTab = "members";
+    let deptStages = [], usersChoices = [];
+    let prFiles = [];          // 依頼フォームに付けた参考ファイル [{id, name}]
+    let editingProject = null; // 直している案件（新しい依頼なら null）
+    let openProject = null;    // 詳しく見ている案件
+
+    function setDeptTab(tab) {
+      currentDeptTab = tab;
+      for (const b of document.querySelectorAll(".dtabs button")) b.classList.toggle("on", b.dataset.tab === tab);
+      document.getElementById("dmembers").hidden = tab !== "members";
+      document.getElementById("dprojects").hidden = tab !== "projects";
+      document.getElementById("dtalks").hidden = tab !== "talks";
+      document.getElementById("dbattles").hidden = tab !== "battles";
+    }
+    for (const b of document.querySelectorAll(".dtabs button")) {
+      b.addEventListener("click", async () => {
+        setDeptTab(b.dataset.tab);
+        if (b.dataset.tab === "projects") {
+          try { await loadProjects(); } catch (err) { alert(err.message); }
+        }
+        if (b.dataset.tab === "talks") {
+          try { await loadTalks(); } catch (err) { alert(err.message); }
+        }
+        if (b.dataset.tab === "battles") {
+          try { await loadBattles(); } catch (err) { alert(err.message); }
+        }
+      });
+    }
+    function stepsHtml(stageIndex, status) {
+      return deptStages.map((s, i) => {
+        const cls = status === "完了" || i < stageIndex ? "done" : i === stageIndex ? "now" : "";
+        return '<span class="' + cls + '">' + s + "</span>";
+      }).join("");
+    }
+    function memberById(id) { return deptMembers.find((m) => m.id === id); }
+    async function loadProjects() {
+      const data = await api("GET", "/api/dept/projects");
+      deptStages = data.stages;
+      usersChoices = data.users_choices;
+      if (!deptMembers.length) deptMembers = (await api("GET", "/api/dept")).members;
+      const box = document.getElementById("dprojects");
+      box.innerHTML = "";
+      const nb = document.createElement("button");
+      nb.type = "button"; nb.className = "newbtn"; nb.textContent = "＋ 新しい依頼";
+      nb.addEventListener("click", () => openRequestForm(null));
+      box.appendChild(nb);
+      if (!data.projects.length) {
+        const p = document.createElement("p");
+        p.className = "hint2";
+        p.textContent = "案件はまだありません。「＋ 新しい依頼」から、作ってほしいアプリを依頼してください。";
+        box.appendChild(p);
+      }
+      for (const pj of data.projects) {
+        const card = document.createElement("div");
+        card.className = "pcard";
+        const owner = memberById(pj.owner_id);
+        card.innerHTML = '<div class="ttl"><span class="t"></span><span class="pstatus"></span></div>'
+          + '<div class="steps">' + stepsHtml(pj.stage_index, pj.status) + '</div><div class="meta"></div>';
+        card.querySelector(".t").textContent = pj.title;
+        const st = card.querySelector(".pstatus");
+        st.textContent = pj.status; st.classList.add(pj.status);
+        card.querySelector(".meta").textContent = "担当：" + (owner ? owner.name : "-")
+          + "　使った金額：約" + yen(pj.cost_jpy) + "円 / 上限 " + pj.budget_jpy.toLocaleString("ja-JP") + "円"
+          + (pj.deadline ? "　期限：" + pj.deadline : "") + "　依頼日：" + pj.created_at.slice(0, 10);
+        card.addEventListener("click", () => showProject(pj.id));
+        box.appendChild(card);
+      }
+    }
+
+    // 依頼フォーム
+    function renderPrFiles() {
+      const box = document.getElementById("prfiles");
+      box.innerHTML = "";
+      for (const f of prFiles) {
+        const span = document.createElement("span");
+        span.textContent = "📄 " + f.name;
+        const x = document.createElement("button");
+        x.type = "button"; x.textContent = "×"; x.title = "外す";
+        x.addEventListener("click", () => { prFiles = prFiles.filter((y) => y.id !== f.id); renderPrFiles(); });
+        span.appendChild(x);
+        box.appendChild(span);
+      }
+    }
+    function openRequestForm(pj) {
+      editingProject = pj;
+      document.getElementById("prtitle").textContent = pj ? "依頼を直す" : "新しい依頼";
+      document.getElementById("prsubmit").textContent = pj ? "保存" : "依頼する";
+      document.getElementById("prname").value = pj ? pj.title : "";
+      document.getElementById("prreq").value = pj ? pj.request : "";
+      const sel = document.getElementById("prusers");
+      sel.innerHTML = "";
+      for (const u of usersChoices) {
+        const o = document.createElement("option");
+        o.value = o.textContent = u;
+        sel.appendChild(o);
+      }
+      if (pj && !usersChoices.includes(pj.users)) {
+        const o = document.createElement("option");
+        o.value = o.textContent = pj.users;
+        sel.appendChild(o);
+      }
+      sel.value = pj ? pj.users : usersChoices[0];
+      document.getElementById("prbudget").value = pj ? pj.budget_jpy : 500;
+      document.getElementById("prdeadline").value = pj ? pj.deadline : "";
+      prFiles = pj ? (pj.files || []).map((f) => ({ id: f.id, name: f.name })) : [];
+      renderPrFiles();
+      prdlg.showModal();
+    }
+    document.getElementById("praddfile").addEventListener("click", () => document.getElementById("prpick").click());
+    document.getElementById("prpick").addEventListener("change", async (e) => {
+      const btn = document.getElementById("praddfile");
+      const picked = Array.from(e.target.files);
+      e.target.value = "";
+      for (const f of picked) {
+        if (prFiles.length >= 10) { alert("参考ファイルは10件までです。"); break; }
+        btn.disabled = true; btn.textContent = "「" + f.name + "」を送っています…";
+        try {
+          const form = new FormData();
+          form.append("file", f);
+          const res = await fetch("/api/files", { method: "POST", body: form });
+          const data = await res.json().catch(() => ({ error: "送れませんでした（" + res.status + "）" }));
+          if (!res.ok) throw new Error(data.error || "送れませんでした。");
+          prFiles.push({ id: data.file.id, name: data.file.name });
+          renderPrFiles();
+        } catch (err) { alert(f.name + "：" + err.message); }
+      }
+      btn.disabled = false; btn.textContent = "📎 ファイルを追加";
+    });
+    document.getElementById("prcancel").addEventListener("click", () => prdlg.close());
+    document.getElementById("prform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        title: document.getElementById("prname").value,
+        request: document.getElementById("prreq").value,
+        users: document.getElementById("prusers").value,
+        budget_jpy: document.getElementById("prbudget").value,
+        deadline: document.getElementById("prdeadline").value,
+        file_ids: prFiles.map((f) => f.id),
+      };
+      const btn = document.getElementById("prsubmit");
+      btn.disabled = true; btn.textContent = editingProject ? "保存しています…" : "真田さんが受け付けています…";
+      try {
+        let r;
+        if (editingProject) r = await api("PUT", "/api/dept/projects/" + editingProject.id, body);
+        else r = await api("POST", "/api/dept/projects", body);
+        prdlg.close();
+        await loadProjects();
+        loadUsage();
+        renderProject(r.project);
+        if (!pjdlg.open) pjdlg.showModal();
+      } catch (err) { alert(err.message); }
+      btn.disabled = false; btn.textContent = editingProject ? "保存" : "依頼する";
+    });
+
+    // 案件の詳しい画面
+    function renderProject(pj) {
+      openProject = pj;
+      document.getElementById("pjtitle").textContent = pj.title;
+      const st = document.getElementById("pjstatus");
+      st.className = "pstatus " + pj.status; st.textContent = pj.status;
+      document.getElementById("pjsteps").innerHTML = stepsHtml(pj.stage_index, pj.status);
+      const info = document.getElementById("pjinfo");
+      info.innerHTML = "";
+      const owner = memberById(pj.owner_id);
+      const rows = [
+        ["作りたいもの", pj.request],
+        ["使う人", pj.users],
+        ["今の担当", (owner ? owner.name + "（" + owner.role + "）" : "-")],
+        ["使った金額", "約" + yen(pj.cost_jpy) + "円 / 上限 " + pj.budget_jpy.toLocaleString("ja-JP") + "円"],
+        ["料金の内訳", (pj.cost_parts || []).map((c) => c.part + " 約" + yen(c.jpy) + "円").join("　") || "まだなし"],
+        ["期限", pj.deadline || "なし"],
+        ["参考ファイル", (pj.files || []).map((f) => f.name).join("、") || "なし"],
+        ["部長の承認", Object.entries(pj.approvals).map(([k, v]) => k + "：" + (v ? "済（" + v.slice(0, 10) + "）" : "まだ")).join("　")],
+      ];
+      for (const [k, v] of rows) {
+        const dt = document.createElement("dt"); dt.textContent = k;
+        const dd = document.createElement("dd"); dd.textContent = v;
+        info.append(dt, dd);
+      }
+      renderAction(pj);
+      renderArtifacts(pj);
+      const hist = document.getElementById("pjhist");
+      hist.innerHTML = "";
+      for (const h of pj.history || []) {
+        const row = document.createElement("div");
+        row.className = "hitem";
+        const m = memberById(h.member_id);
+        if (m) row.innerHTML = avatarSvg(m.look);
+        else if (h.name === "部長") row.innerHTML = '<div class="boss">部長</div>';
+        else row.innerHTML = '<div class="boss" style="background:#78716c">🤖</div>';
+        const body = document.createElement("div");
+        body.innerHTML = '<div class="who"></div><div class="txt"></div>';
+        body.querySelector(".who").textContent = h.name + "　" + h.at.slice(5, 16).replace("T", " ");
+        body.querySelector(".txt").textContent = h.text;
+        row.appendChild(body);
+        hist.appendChild(row);
+      }
+      hist.scrollTop = hist.scrollHeight;
+      const closed = pj.status === "完了" || pj.status === "中止";
+      document.getElementById("pjcancel").hidden = closed;
+      document.getElementById("pjedit").hidden = closed;
+      document.getElementById("pjcomment").hidden = closed;
+      schedulePjRefresh(pj);
+    }
+
+    // 部長の操作の欄（承認待ち・一時停止・作業中・完成）
+    function renderAction(pj) {
+      const box = document.getElementById("pjaction");
+      box.innerHTML = ""; box.className = ""; box.hidden = false;
+      const owner = memberById(pj.owner_id);
+      const p = (t) => { const d = document.createElement("div"); d.textContent = t; box.appendChild(d); return d; };
+      const btn = (label, cls, fn) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = label; if (cls) b.className = cls;
+        b.addEventListener("click", fn);
+        return b;
+      };
+      if (pj.status === "承認待ち" && pj.battle) {
+        box.className = "wait";
+        renderBattle(box, pj, btn);
+        return;
+      }
+      if (pj.status === "承認待ち") {
+        box.className = "wait";
+        p("「" + pj.stage + "」が終わりました。下の成果物を確かめて、承認するか、やり直しを頼んでください。");
+        const ta = document.createElement("textarea");
+        ta.placeholder = "やり直してほしい点（やり直しのときだけ）";
+        box.appendChild(ta);
+        const battle = pj.stage === "設計" && pj.plan && pj.plan.length ? battleSetup(box, pj) : null;
+        const row = document.createElement("div"); row.className = "row";
+        row.append(
+          btn("✅ 承認して次へ", "primary", () => pjAction("approve", battle ? battle() : {})),
+          btn("↩ やり直しを頼む", "", () => {
+            if (!ta.value.trim()) { alert("やり直してほしい点を書いてください。"); ta.focus(); return; }
+            pjAction("redo", { reason: ta.value });
+          }));
+        box.appendChild(row);
+      } else if (pj.status === "一時停止") {
+        box.className = "pause";
+        const row = document.createElement("div"); row.className = "row";
+        if (pj.pause_reason === "budget") {
+          p("上限金額に達したので止まっています。続けるときは「依頼を直す」で上限金額を上げてください（自動で再開します）。");
+        } else if (pj.pause_reason === "rework") {
+          p("レビューの差し戻しが上限に達したので止まっています。レビュー結果を見て決めてください。");
+          row.append(btn("▶ 指示を足して再開", "primary", () => pjAction("resume", {})),
+                     btn("このまま完成にする", "", () => pjAction("finish", {})));
+        } else if (pj.pause_reason === "tests") {
+          p("何度か直しましたが、テストが通らないので止まっています。履歴の最後の結果を見て決めてください。");
+          row.append(btn("▶ 指示を足して再開", "primary", () => pjAction("resume", {})),
+                     btn("このまま完成にする", "", () => pjAction("finish", {})));
+        } else {
+          p("エラーで止まっています。時間をおいて再開してください。");
+          row.append(btn("▶ 再開", "primary", () => pjAction("resume", {})));
+        }
+        if (row.children.length) box.appendChild(row);
+      } else if (pj.status === "進行中") {
+        box.className = "run";
+        box.innerHTML = '<span class="spin">⚙️</span> ';
+        if (pj.checking) box.append("白石さんのコードを実際に動かして、テストしています…（1〜3分ほど）" + (pj.test_tries ? "　直した回数：" + pj.test_tries : ""));
+        else box.append((owner ? owner.name + "さん" : "部員") + (pj.working_on ? "：" + pj.working_on + "…" : "が作業の準備をしています…"));
+      } else if (pj.status === "完了") {
+        box.className = "done";
+        const d = pj.deploy || {};
+        const row = document.createElement("div"); row.className = "row";
+        const zipBtn = btn("⬇ zip でダウンロード", "", () => { location.href = "/api/dept/projects/" + pj.id + "/zip"; });
+        const link = (label, url) => {
+          const a = document.createElement("a");
+          a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = label;
+          const div = document.createElement("div"); div.appendChild(a); box.appendChild(div);
+        };
+        if (d.state === "running" || d.state === "deleting") {
+          box.className = "run";
+          box.innerHTML = '<span class="spin">⚙️</span> ';
+          box.append(d.state === "running"
+            ? "大地さんがデプロイしています…（テスト → GitHub → AWS。5〜10分ほど）"
+            : "大地さんがアプリを片付けています…");
+          return;
+        }
+        if (d.state === "ok") {
+          p("🚀 公開中です（部専用の AWS アカウント）。");
+          if (d.app_url) link("🌐 アプリを開く：" + d.app_url, d.app_url);
+          if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
+          row.append(btn("🔁 もう一度デプロイ", "", () => confirmDeploy(false)),
+                     btn("🗑 アプリを片付ける", "", () => {
+                       if (confirm("AWS 上のアプリを消しますか？（データも消えます。GitHub とこの画面の成果物は残ります）")) pjAction("teardown", {});
+                     }), zipBtn);
+        } else if (d.state === "tests_failed") {
+          box.className = "pause";
+          p("テストが通らなかったので、デプロイを止めています。");
+          if (d.log) { const pre = document.createElement("pre"); pre.style.cssText = "max-height:120px;overflow:auto;font-size:11px;white-space:pre-wrap"; pre.textContent = d.log.slice(-1500); box.appendChild(pre); }
+          row.append(btn("🔧 直してもらう", "primary", () => pjAction("fixtests", {})),
+                     btn("🔁 もう一度デプロイ", "", () => confirmDeploy(false)),
+                     btn("テストを飛ばしてデプロイ", "", () => confirmDeploy(true)), zipBtn);
+        } else if (d.state === "failed") {
+          box.className = "pause";
+          p("デプロイ（または片付け）に失敗しました。ログの最後を確かめてください。");
+          if (d.log) { const pre = document.createElement("pre"); pre.style.cssText = "max-height:120px;overflow:auto;font-size:11px;white-space:pre-wrap"; pre.textContent = d.log.slice(-1500); box.appendChild(pre); }
+          if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
+          row.append(btn("🔧 直してもらう", "primary", () => pjAction("fixtests", {})),
+                     btn("🔁 もう一度デプロイ", "", () => confirmDeploy(false)),
+                     btn("🗑 片付ける", "", () => pjAction("teardown", {})), zipBtn);
+        } else {
+          p(d.state === "deleted" ? "アプリは片付け済みです。もう一度公開することもできます。"
+                                  : "完成しました。成果物を確かめて、よければデプロイしてください。");
+          if (d.repo_url) link("🐙 GitHub（非公開）：" + d.repo_url, d.repo_url);
+          row.append(btn("🚀 デプロイ", "primary", () => confirmDeploy(false)), zipBtn);
+        }
+        box.appendChild(row);
+      } else {
+        box.hidden = true;
+      }
+    }
+    // D6：設計の承認のときに、対決させるファイルと2つのモデルを選ぶ
+    const BATTLE_DEFAULT = ["qwen.qwen3-coder-480b-a35b-v1:0", "jp.anthropic.claude-sonnet-4-6"];
+    function battleSetup(box, pj) {
+      const wrap = document.createElement("div");
+      wrap.className = "bset";
+      wrap.innerHTML = "<b>⚔️ 対決させるファイル（任意）</b><span class='hint2'>　チェックしたファイルは、2つのモデルが書き比べ、部長が判定します（1ファイル 10〜20円ほど）</span>";
+      const boxes = [];
+      for (const f of pj.plan) {
+        const lb = document.createElement("label");
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = f.path;
+        lb.append(cb, " " + f.path + (f.purpose ? "（" + f.purpose + "）" : ""));
+        wrap.appendChild(lb); boxes.push(cb);
+      }
+      const sels = [document.createElement("select"), document.createElement("select")];
+      const line = document.createElement("div");
+      line.style.marginTop = "6px";
+      line.append("対戦：", sels[0], " 対 ", sels[1]);
+      sels.forEach((sel, i) => { fillModelOptions(sel, (m) => m.name); sel.value = BATTLE_DEFAULT[i]; });
+      wrap.appendChild(line);
+      box.appendChild(wrap);
+      return () => ({ battle_files: boxes.filter((b) => b.checked).map((b) => b.value),
+                      battle_models: sels.map((s) => s.value) });
+    }
+    // D6：書き比べの判定（どちらのモデルかは伏せる）
+    async function renderBattle(box, pj, btn) {
+      const b = pj.battle;
+      const head = document.createElement("div");
+      head.innerHTML = "<b>⚔️ 書き比べ：</b>";
+      head.append(b.path + "　どちらが書いたかは伏せてあります。読みやすさ・正しさ・安全さで判定してください。");
+      box.appendChild(head);
+      if (b.choice) {
+        const d = document.createElement("div"); d.textContent = "判定を受け付けました。仕上げています…"; box.appendChild(d);
+        return;
+      }
+      const panes = document.createElement("div"); panes.className = "bpanes";
+      const left = document.createElement("div"), right = document.createElement("div");
+      left.innerHTML = "<h4>◀ 左</h4><pre>読み込み中…</pre>"; right.innerHTML = "<h4>右 ▶</h4><pre>読み込み中…</pre>";
+      panes.append(left, right); box.appendChild(panes);
+      const row = document.createElement("div"); row.className = "row";
+      row.append(btn("◀ 左の勝ち", "primary", () => pjAction("judge", { choice: "left" })),
+                 btn("引き分け", "", () => pjAction("judge", { choice: "draw" })),
+                 btn("右の勝ち ▶", "primary", () => pjAction("judge", { choice: "right" })));
+      box.appendChild(row);
+      for (const [el, path] of [[left, b.left], [right, b.right]]) {
+        try {
+          const r = await api("GET", "/api/dept/projects/" + pj.id + "/artifact?path=" + encodeURIComponent(path));
+          el.querySelector("pre").textContent = r.text;
+        } catch (err) { el.querySelector("pre").textContent = err.message; }
+      }
+    }
+    // D6：対決の成績
+    async function loadBattles() {
+      const data = await api("GET", "/api/dept/battles");
+      const box = document.getElementById("dbattles");
+      box.innerHTML = "<h3 style='margin:4px 0 8px;font-size:15px'>⚔️ モデルの成績</h3>";
+      if (!data.stats.length) {
+        const p = document.createElement("p"); p.className = "hint2";
+        p.textContent = "まだ対決はありません。設計を承認するときに「対決させるファイル」にチェックを付けると、書き比べが始まります。";
+        box.appendChild(p);
+        return;
+      }
+      const t = document.createElement("table");
+      t.innerHTML = "<tr><th>モデル</th><th>勝率</th><th></th><th class='n'>勝</th><th class='n'>負</th><th class='n'>分</th><th class='n'>1回の料金</th></tr>";
+      for (const s of data.stats) {
+        const tr = document.createElement("tr");
+        const cells = [s.name, s.win_rate + "%", "", s.wins, s.losses, s.draws, "約" + s.avg_cost_jpy + "円"];
+        cells.forEach((v, i) => {
+          const td = document.createElement("td");
+          if (i === 2) td.innerHTML = '<div class="bar"><span style="width:' + s.win_rate + '%"></span></div>';
+          else td.textContent = v;
+          if (i >= 3) td.className = "n";
+          tr.appendChild(td);
+        });
+        t.appendChild(tr);
+      }
+      box.appendChild(t);
+      const h = document.createElement("h3"); h.style.cssText = "margin:14px 0 6px;font-size:15px"; h.textContent = "最近の対決";
+      box.appendChild(h);
+      for (const r of data.recent) {
+        const d = document.createElement("div"); d.className = "tcard";
+        d.style.cursor = "default";
+        d.textContent = r.at.slice(5, 16).replace("T", " ") + "　" + r.project + "／" + r.path + "　"
+          + r.left + " 対 " + r.right + "　→ " + (r.winner === "引き分け" ? "引き分け" : r.winner + " の勝ち");
+        box.appendChild(d);
+      }
+    }
+
+    function renderArtifacts(pj) {
+      const box = document.getElementById("pjarts");
+      box.innerHTML = "";
+      if (!pj.artifacts || !pj.artifacts.length) return;
+      const head = document.createElement("div");
+      head.innerHTML = "<b>成果物</b> ";
+      const z = document.createElement("a");
+      z.textContent = "まとめて zip"; z.href = "/api/dept/projects/" + pj.id + "/zip";
+      head.appendChild(z);
+      box.appendChild(head);
+      let last = "";
+      for (const a of pj.artifacts) {
+        if (a.stage !== last) {
+          const g = document.createElement("div"); g.className = "grp"; g.textContent = a.stage;
+          box.appendChild(g); last = a.stage;
+        }
+        const link = document.createElement("a");
+        const by = memberById(a.by);
+        link.textContent = a.path.startsWith("drafts/battle-") ? "⚔️ 書き比べ（" + (a.path.includes("-left/") ? "左" : "右") + "）：" + a.path.replace(/^drafts\/battle-(left|right)\//, "")
+          : a.path.startsWith("drafts/") ? "📝 下書き：" + a.path.slice(7) : "📄 " + a.path;
+        // 書き比べは、判定まで書いた人（モデル）がわからないようにする
+        link.title = (by && !a.path.startsWith("drafts/battle-") ? by.name + "　" : "") + a.at.slice(5, 16).replace("T", " ");
+        link.addEventListener("click", () => viewArtifact(pj.id, a.path));
+        box.appendChild(link);
+      }
+    }
+    async function viewArtifact(id, path) {
+      try {
+        const r = await api("GET", "/api/dept/projects/" + id + "/artifact?path=" + encodeURIComponent(path));
+        document.getElementById("avtitle").textContent = r.path;
+        document.getElementById("avtext").textContent = r.text;
+        document.getElementById("avdlg").showModal();
+      } catch (err) { alert(err.message); }
+    }
+    document.getElementById("avclose").addEventListener("click", () => document.getElementById("avdlg").close());
+
+    // ---- AIデジタル部：会議・雑談・部の覚えておくこと（D4） ----
+    const tkdlg = document.getElementById("tkdlg");
+    let openTalk = null;
+    const TALK_KIND = { kickoff: "🗣 キックオフ会議", retro: "🔁 振り返り会議", chat: "☕ 雑談" };
+    async function loadTalks() {
+      const data = await api("GET", "/api/dept/talks");
+      if (!deptMembers.length) deptMembers = (await api("GET", "/api/dept")).members;
+      const box = document.getElementById("dtalks");
+      box.innerHTML = "";
+      // 部の覚えておくこと
+      const les = document.createElement("div");
+      les.className = "lessons";
+      les.innerHTML = "<b>📌 部の覚えておくこと</b><span class='hint2'>（振り返り会議で増えます。部員は毎回これを読んで作業します）</span><ul></ul>"
+        + '<div class="add"><input type="text" maxlength="200" placeholder="部長から部に覚えておいてほしいこと"><button type="button">足す</button></div>';
+      const ul = les.querySelector("ul");
+      if (!data.lessons.length) {
+        const li = document.createElement("li"); li.className = "hint2"; li.textContent = "まだありません";
+        ul.appendChild(li);
+      }
+      for (const x of data.lessons) {
+        const li = document.createElement("li");
+        li.textContent = x.text + (x.from ? "（" + x.from + "）" : "");
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "×"; del.title = "消す";
+        del.addEventListener("click", async () => {
+          try { await api("DELETE", "/api/dept/lessons/" + x.id); await loadTalks(); } catch (err) { alert(err.message); }
+        });
+        li.appendChild(del);
+        ul.appendChild(li);
+      }
+      const inp = les.querySelector(".add input");
+      les.querySelector(".add button").addEventListener("click", async () => {
+        if (!inp.value.trim()) return;
+        try { await api("POST", "/api/dept/lessons", { text: inp.value }); await loadTalks(); } catch (err) { alert(err.message); }
+      });
+      box.appendChild(les);
+      // 雑談の設定
+      const bar = document.createElement("div");
+      bar.className = "chatbar";
+      bar.innerHTML = '<label><input type="checkbox"> 毎日夕方6時に雑談する（1回 約1円）</label><button type="button">☕ 今すぐ雑談させる</button>';
+      const cb = bar.querySelector("input");
+      cb.checked = data.chat.enabled;
+      cb.addEventListener("change", async () => {
+        try { await api("PUT", "/api/dept/chat", { enabled: cb.checked }); } catch (err) { alert(err.message); cb.checked = !cb.checked; }
+      });
+      const now = bar.querySelector("button");
+      now.addEventListener("click", async () => {
+        now.disabled = true; now.textContent = "雑談しています…（30秒ほど）";
+        try {
+          const r = await api("POST", "/api/dept/chat");
+          loadUsage();
+          await loadTalks();
+          renderTalk(r.talk); tkdlg.showModal();
+        } catch (err) { alert(err.message); }
+        now.disabled = false; now.textContent = "☕ 今すぐ雑談させる";
+      });
+      box.appendChild(bar);
+      // 会議・雑談の一覧
+      if (!data.talks.length) {
+        const p = document.createElement("p"); p.className = "hint2";
+        p.textContent = "会議と雑談の記録はまだありません。案件の設計を承認するとキックオフ会議、完成すると振り返り会議が開かれます。";
+        box.appendChild(p);
+      }
+      for (const t of data.talks) {
+        const card = document.createElement("div");
+        card.className = "tcard";
+        card.innerHTML = '<div class="t"></div><div class="meta"></div>';
+        card.querySelector(".t").textContent = (TALK_KIND[t.kind] || "") + "　" + t.title.replace(/^[^：]+：/, "");
+        card.querySelector(".meta").textContent = t.created_at.slice(0, 16).replace("T", " ") + (t.minutes_edited ? "　議事録：部長が修正済み" : "");
+        card.addEventListener("click", async () => {
+          try { renderTalk((await api("GET", "/api/dept/talks/" + t.id)).talk); tkdlg.showModal(); } catch (err) { alert(err.message); }
+        });
+        box.appendChild(card);
+      }
+    }
+    function renderTalk(t) {
+      openTalk = t;
+      document.getElementById("tktitle").textContent = (TALK_KIND[t.kind] || "") + "　" + t.title.replace(/^[^：]+：/, "");
+      document.getElementById("tkmeta").textContent = t.created_at.slice(0, 16).replace("T", " ") + "　約" + t.cost_jpy + "円";
+      const box = document.getElementById("tklines");
+      box.innerHTML = "";
+      for (const l of t.lines) {
+        const row = document.createElement("div");
+        row.className = "hitem";
+        const m = memberById(l.member_id);
+        row.innerHTML = m ? avatarSvg(m.look) : '<div class="boss">？</div>';
+        const body = document.createElement("div");
+        body.innerHTML = '<div class="who"></div><div class="txt"></div>';
+        body.querySelector(".who").textContent = l.name + (m ? "（" + m.role + "）" : "");
+        body.querySelector(".txt").textContent = l.text;
+        row.appendChild(body);
+        box.appendChild(row);
+      }
+      const hasMin = t.kind !== "chat";
+      document.getElementById("tkminbox").hidden = !hasMin;
+      document.getElementById("tkmin").textContent = t.minutes || "";
+      document.getElementById("tkmin").hidden = false;
+      document.getElementById("tkminedit").hidden = true;
+      document.getElementById("tkedited").textContent = t.minutes_edited ? "（部長が修正済み）" : "";
+      document.getElementById("tkedit").hidden = !hasMin;
+      document.getElementById("tksave").hidden = true;
+    }
+    document.getElementById("tkclose").addEventListener("click", () => tkdlg.close());
+    document.getElementById("tkedit").addEventListener("click", () => {
+      const ed = document.getElementById("tkminedit");
+      ed.value = openTalk.minutes || "";
+      ed.hidden = false;
+      document.getElementById("tkmin").hidden = true;
+      document.getElementById("tkedit").hidden = true;
+      document.getElementById("tksave").hidden = false;
+      ed.focus();
+    });
+    document.getElementById("tksave").addEventListener("click", async () => {
+      try {
+        const r = await api("PUT", "/api/dept/talks/" + openTalk.id, { minutes: document.getElementById("tkminedit").value });
+        renderTalk(r.talk);
+        await loadTalks();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("tkdelete").addEventListener("click", async () => {
+      if (!confirm("この記録を削除しますか？")) return;
+      try { await api("DELETE", "/api/dept/talks/" + openTalk.id); tkdlg.close(); await loadTalks(); } catch (err) { alert(err.message); }
+    });
+    function confirmDeploy(skip) {
+      if (!confirm("部専用の AWS アカウントにデプロイしますか？" + (skip ? "（テストは飛ばします）" : "")
+                   + "\n・GitHub に非公開リポジトリを作って保存します\n・CodeBuild の料金が1回 3〜5円ほどかかります")) return;
+      pjAction("deploy", { skip_tests: skip });
+    }
+    async function pjAction(action, body) {
+      try {
+        renderProject((await api("POST", "/api/dept/projects/" + openProject.id + "/" + action, body)).project);
+        loadProjects();
+      } catch (err) { alert(err.message); }
+    }
+    document.getElementById("pjcsend").addEventListener("click", async () => {
+      const ta = document.getElementById("pjctext");
+      if (!ta.value.trim()) return;
+      await pjAction("comment", { text: ta.value });
+      ta.value = "";
+    });
+    // 作業中は、10秒ごとに案件の画面を新しくする
+    let pjTimer = null;
+    function schedulePjRefresh(pj) {
+      clearTimeout(pjTimer);
+      const deploying = pj.deploy && (pj.deploy.state === "running" || pj.deploy.state === "deleting");
+      if (pj.status !== "進行中" && !deploying) return;
+      pjTimer = setTimeout(async () => {
+        if (!pjdlg.open || !openProject || openProject.id !== pj.id) return;
+        try {
+          const keepScroll = document.getElementById("pjctext").value;
+          renderProject((await api("GET", "/api/dept/projects/" + pj.id)).project);
+          document.getElementById("pjctext").value = keepScroll;
+        } catch (err) { /* 次の回にまた試す */ }
+      }, 10000);
+    }
+    async function showProject(id) {
+      try {
+        renderProject((await api("GET", "/api/dept/projects/" + id)).project);
+        pjdlg.showModal();
+      } catch (err) { alert(err.message); }
+    }
+    document.getElementById("pjclose").addEventListener("click", () => pjdlg.close());
+    document.getElementById("pjedit").addEventListener("click", () => { pjdlg.close(); openRequestForm(openProject); });
+    document.getElementById("pjcancel").addEventListener("click", async () => {
+      if (!confirm("「" + openProject.title + "」を中止しますか？（記録は残ります）")) return;
+      try {
+        renderProject((await api("POST", "/api/dept/projects/" + openProject.id + "/cancel")).project);
+        await loadProjects();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("pjdelete").addEventListener("click", async () => {
+      if (!confirm("「" + openProject.title + "」を削除しますか？（記録も消え、元に戻せません）")) return;
+      try {
+        await api("DELETE", "/api/dept/projects/" + openProject.id);
+        pjdlg.close();
+        await loadProjects();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("dclose").addEventListener("click", () => ddlg.close());
+    document.getElementById("dsetup").addEventListener("click", async (e) => {
+      e.target.disabled = true; e.target.textContent = "配属しています…";
+      try {
+        const r = await api("POST", "/api/dept/setup");
+        renderDept(r);
+        await loadAgents();
+        alert(r.created + "人の部員を配属しました。「💬 話す」で話しかけてみてください。");
+      } catch (err) { alert(err.message); }
+      e.target.disabled = false; e.target.textContent = "部員を配属する";
+    });
+    document.getElementById("mcancel").addEventListener("click", () => mdlg.close());
+    document.getElementById("mform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api("PUT", "/api/dept/members/" + editingMember.id, {
+          name: document.getElementById("mname").value,
+          kana: document.getElementById("mkana").value,
+          catchphrase: document.getElementById("mcatch").value,
+          personality: document.getElementById("mpers").value,
+          model_id: document.getElementById("mmodel").value,
+        });
+        mdlg.close();
+        renderDept(await api("GET", "/api/dept"));
+        await loadAgents();
+      } catch (err) { alert(err.message); }
+    });
+
+    // ---- 家計簿 ----
+    const hdlg = document.getElementById("hdlg");
+    const hsdlg = document.getElementById("hsdlg");
+    let hMonth = "";          // 表示中の月 "2026-12"
+    let hData = null;         // サーバーから受け取った月のデータ
+    let hEditing = null;      // 直している記録 {month, id}（追加のときは null）
+    let hSource = "manual";   // レシートから読み取ったら "receipt"
+    const today = () => {
+      const d = new Date(Date.now() + 9 * 3600 * 1000);
+      return d.toISOString().slice(0, 10);
+    };
+    function shiftMonth(m, n) {
+      const [y, mo] = m.split("-").map(Number);
+      const d = new Date(Date.UTC(y, mo - 1 + n, 1));
+      return d.toISOString().slice(0, 7);
+    }
+    function fillCategories(kind, selected) {
+      const sel = document.getElementById("hcat");
+      const names = kind === "income" ? hData.settings.income : hData.settings.expense.map((c) => c.name);
+      sel.innerHTML = "";
+      for (const n of names) {
+        const o = document.createElement("option");
+        o.value = o.textContent = n;
+        sel.appendChild(o);
+      }
+      if (selected && !names.includes(selected)) {  // 消した分類の記録を直すとき
+        const o = document.createElement("option");
+        o.value = o.textContent = selected;
+        sel.appendChild(o);
+      }
+      if (selected) sel.value = selected;
+    }
+    function resetHForm() {
+      hEditing = null; hSource = "manual";
+      document.getElementById("hdate").value = hMonth === today().slice(0, 7) ? today() : hMonth + "-01";
+      document.getElementById("hkind").value = "expense";
+      fillCategories("expense");
+      document.getElementById("hamount").value = "";
+      document.getElementById("hmemo").value = "";
+      document.getElementById("hsubmit").textContent = "追加";
+      document.getElementById("hcancel").hidden = true;
+    }
+    function renderHousehold() {
+      const s = hData.summary;
+      const [y, m] = hMonth.split("-");
+      document.getElementById("hmonth").textContent = y + "年" + Number(m) + "月";
+      const yenj = (v) => v.toLocaleString("ja-JP") + "円";
+      document.getElementById("hsum").innerHTML = "";
+      const parts = [
+        ["支出", yenj(s.expense) + (s.budget ? " / 予算 " + yenj(s.budget) : ""), s.budget && s.expense > s.budget ? "neg" : ""],
+        ["収入", yenj(s.income), ""],
+        ["差し引き", (s.balance >= 0 ? "+" : "") + yenj(s.balance), s.balance >= 0 ? "pos" : "neg"],
+      ];
+      for (const [k, v, cls] of parts) {
+        const span = document.createElement("span");
+        span.textContent = k + " ";
+        const b = document.createElement("b");
+        b.textContent = v;
+        if (cls) b.className = cls;
+        span.appendChild(b);
+        document.getElementById("hsum").appendChild(span);
+      }
+      const bars = document.getElementById("hbars");
+      bars.innerHTML = "";
+      for (const c of s.categories) {
+        if (!c.amount && !c.budget) continue;
+        const name = document.createElement("div");
+        name.textContent = c.category;
+        const bar = document.createElement("div");
+        bar.className = "hbar";
+        const fill = document.createElement("span");
+        const base = c.budget || Math.max(...s.categories.map((x) => x.amount), 1);
+        fill.style.width = Math.min(100, (c.amount / base) * 100) + "%";
+        if (c.budget) fill.className = c.amount > c.budget ? "over" : c.amount >= c.budget * 0.8 ? "warn" : "";
+        bar.appendChild(fill);
+        const num = document.createElement("div");
+        num.className = "hnum";
+        num.textContent = yenj(c.amount) + (c.budget ? " / " + c.budget.toLocaleString("ja-JP") : "");
+        bars.append(name, bar, num);
+      }
+      const list = document.getElementById("hlist");
+      list.innerHTML = "";
+      if (!hData.entries.length) {
+        list.innerHTML = '<div class="none">この月の記録はまだありません</div>';
+        return;
+      }
+      const table = document.createElement("table");
+      for (const e of hData.entries.slice().reverse()) {
+        const tr = document.createElement("tr");
+        tr.className = e.kind;
+        const cells = [
+          e.date.slice(5).replace("-", "/"),
+          e.category,
+          e.memo + (e.source === "receipt" ? " 📷" : e.source === "chat" ? " 💬" : ""),
+          (e.kind === "income" ? "+" : "") + yenj(e.amount),
+        ];
+        cells.forEach((t, i) => {
+          const td = document.createElement("td");
+          td.textContent = t;
+          if (i === 3) td.className = "amt";
+          tr.appendChild(td);
+        });
+        const ops = document.createElement("td");
+        ops.className = "ops";
+        const ed = document.createElement("button");
+        ed.type = "button"; ed.textContent = "✎"; ed.title = "直す";
+        ed.addEventListener("click", () => {
+          hEditing = { month: e.month, id: e.id };
+          document.getElementById("hdate").value = e.date;
+          document.getElementById("hkind").value = e.kind;
+          fillCategories(e.kind, e.category);
+          document.getElementById("hamount").value = e.amount;
+          document.getElementById("hmemo").value = e.memo;
+          document.getElementById("hsubmit").textContent = "更新";
+          document.getElementById("hcancel").hidden = false;
+          document.getElementById("hamount").focus();
+        });
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "消す";
+        del.addEventListener("click", async () => {
+          if (!confirm(e.date + " " + e.category + " " + yenj(e.amount) + " を消しますか？")) return;
+          try {
+            await api("DELETE", "/api/household/" + e.month + "/" + encodeURIComponent(e.id));
+            await loadHousehold(hMonth);
+          } catch (err) { alert(err.message); }
+        });
+        ops.append(ed, del);
+        tr.appendChild(ops);
+        table.appendChild(tr);
+      }
+      list.appendChild(table);
+    }
+    async function loadHousehold(month, keepForm) {
+      hData = await api("GET", "/api/household" + (month ? "?month=" + month : ""));
+      hMonth = hData.month;
+      renderHousehold();
+      if (!keepForm) resetHForm();
+    }
+    document.getElementById("hhbtn").addEventListener("click", async () => {
+      try {
+        await loadHousehold(hMonth || "");
+        hdlg.showModal();
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("hclose").addEventListener("click", () => hdlg.close());
+    document.getElementById("hprev").addEventListener("click", () => loadHousehold(shiftMonth(hMonth, -1)).catch((e) => alert(e.message)));
+    document.getElementById("hnext").addEventListener("click", () => loadHousehold(shiftMonth(hMonth, 1)).catch((e) => alert(e.message)));
+    document.getElementById("hkind").addEventListener("change", (e) => fillCategories(e.target.value));
+    document.getElementById("hcancel").addEventListener("click", resetHForm);
+    document.getElementById("hform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        date: document.getElementById("hdate").value,
+        kind: document.getElementById("hkind").value,
+        category: document.getElementById("hcat").value,
+        amount: document.getElementById("hamount").value,
+        memo: document.getElementById("hmemo").value,
+        source: hSource,
+      };
+      try {
+        if (hEditing) await api("PUT", "/api/household/" + hEditing.month + "/" + encodeURIComponent(hEditing.id), body);
+        else await api("POST", "/api/household", body);
+        await loadHousehold(body.date.slice(0, 7));
+      } catch (err) { alert(err.message); }
+    });
+    document.getElementById("hcsv").addEventListener("click", () => {
+      location.href = "/api/household/csv?month=" + hMonth;
+    });
+
+    // レシート：スマホの写真は大きいので、長い辺 1600px の JPEG に縮めてから送る
+    function shrinkImage(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+          const c = document.createElement("canvas");
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(img.src);
+          c.toBlob((b) => (b ? resolve(b) : reject(new Error("写真を読み込めませんでした。"))), "image/jpeg", 0.85);
+        };
+        img.onerror = () => reject(new Error("この写真は読み込めませんでした（JPEG・PNG で撮ってください）。"));
+        img.src = URL.createObjectURL(file);
+      });
+    }
+    document.getElementById("hreceipt").addEventListener("click", () => document.getElementById("hreceiptpick").click());
+    document.getElementById("hreceiptpick").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      e.target.value = "";
+      if (!f) return;
+      const btn = document.getElementById("hreceipt");
+      btn.disabled = true; btn.textContent = "読み取り中…";
+      try {
+        const form = new FormData();
+        form.append("file", await shrinkImage(f), "receipt.jpg");
+        const res = await fetch("/api/household/receipt", { method: "POST", body: form });
+        let data = {};
+        try { data = await res.json(); } catch (err) { data = { error: "読み取りに失敗しました（" + res.status + "）。" }; }
+        if (res.status === 401 && data.login) { location.href = "/login"; return; }
+        if (!res.ok) throw new Error(data.error || "読み取りに失敗しました。");
+        const d = data.draft;
+        resetHForm();
+        hSource = "receipt";
+        document.getElementById("hdate").value = d.date;
+        document.getElementById("hkind").value = "expense";
+        fillCategories("expense", d.category);
+        document.getElementById("hamount").value = d.amount || "";
+        document.getElementById("hmemo").value = d.memo;
+        document.getElementById("hcancel").hidden = false;
+        document.getElementById("hamount").focus();
+        loadUsage();
+        alert("読み取りました（約" + yen(data.cost_jpy) + "円）。内容を確かめて「追加」を押してください。");
+      } catch (err) { alert(err.message); }
+      btn.disabled = false; btn.textContent = "📷 レシート";
+    });
+
+    // 分類と予算
+    document.getElementById("hsetbtn").addEventListener("click", () => {
+      document.getElementById("hsexp").value = hData.settings.expense.map((c) => c.name + " " + c.budget).join("\n");
+      document.getElementById("hsinc").value = hData.settings.income.join("\n");
+      hsdlg.showModal();
+    });
+    document.getElementById("hscancel").addEventListener("click", () => hsdlg.close());
+    document.getElementById("hsform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const expense = [];
+      for (const line of document.getElementById("hsexp").value.split("\n")) {
+        const t = line.trim();
+        if (!t) continue;
+        const m = t.match(/^(.+?)[\s　,，]+([\d,，]+)\s*円?$/);
+        expense.push(m ? { name: m[1].trim(), budget: Number(m[2].replace(/[,，]/g, "")) } : { name: t, budget: 0 });
+      }
+      const income = document.getElementById("hsinc").value.split("\n").map((x) => x.trim()).filter(Boolean);
+      try {
+        await api("PUT", "/api/household/settings", { expense, income });
+        hsdlg.close();
+        await loadHousehold(hMonth);
+      } catch (err) { alert(err.message); }
+    });
+
+    // ---- ファイル ----
+    let attachments = [];  // 次の発言に添付するファイル [{id, name}]
+    const chips = document.getElementById("chips");
+    const filesList = document.getElementById("fileslist");
+
+    function sizeText(n) {
+      return n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + "KB" : (n / 1024 / 1024).toFixed(1) + "MB";
+    }
+    function renderChips() {
+      chips.innerHTML = "";
+      for (const a of attachments) {
+        const c = document.createElement("span");
+        c.className = "chip";
+        c.textContent = (a.uploading ? "⏳ " : "📎 ") + a.name;
+        if (!a.uploading) {
+          const x = document.createElement("button");
+          x.type = "button"; x.textContent = "✕"; x.title = "添付をやめる";
+          x.onclick = () => { attachments = attachments.filter((b) => b !== a); renderChips(); };
+          c.appendChild(x);
+        }
+        chips.appendChild(c);
+      }
+    }
+    function attach(file) {
+      if (attachments.some((a) => a.id === file.id)) return;
+      if (attachments.length >= 5) { alert("添付できるのは 5 件までです。"); return; }
+      attachments.push({ id: file.id, name: file.name });
+      renderChips();
+    }
+    async function uploadFiles(fileList) {
+      for (const f of fileList) {
+        if (attachments.length >= 5) { alert("添付できるのは 5 件までです。"); break; }
+        const temp = { name: f.name, uploading: true };
+        attachments.push(temp);
+        renderChips();
+        try {
+          const form = new FormData();
+          form.append("file", f);
+          const res = await fetch("/api/files", { method: "POST", body: form });
+          let data = {};
+          try { data = await res.json(); } catch (e) { data = { error: "アップロードに失敗しました（" + res.status + "）。" }; }
+          if (res.status === 401 && data.login) { location.href = "/login"; return; }
+          if (!res.ok) throw new Error(data.error || "アップロードに失敗しました。");
+          Object.assign(temp, { id: data.file.id, name: data.file.name, uploading: false });
+        } catch (err) {
+          attachments = attachments.filter((a) => a !== temp);
+          alert(f.name + "：" + err.message);
+        }
+        renderChips();
+      }
+      loadFiles();
+    }
+    async function loadFiles() {
+      let data;
+      try {
+        data = await api("GET", "/api/files");
+      } catch (err) {
+        filesList.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "side-empty"; li.textContent = err.message;
+        filesList.appendChild(li);
+        return;
+      }
+      filesList.innerHTML = "";
+      if (data.files.length === 0) {
+        const li = document.createElement("li");
+        li.className = "side-empty"; li.textContent = "まだファイルはありません";
+        filesList.appendChild(li);
+      }
+      for (const f of data.files) {
+        const li = document.createElement("li");
+        const t = document.createElement("span");
+        t.className = "t";
+        t.textContent = (f.kind === "output" ? "💾 " : "📄 ") + f.name;
+        t.title = f.name + "（" + f.created_at.slice(0, 16).replace("T", " ") + "）";
+        const sz = document.createElement("span");
+        sz.className = "sz"; sz.textContent = sizeText(f.size);
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const at = document.createElement("button");
+        at.type = "button"; at.textContent = "📎"; at.title = "次の発言に添付";
+        at.onclick = () => { attach(f); document.body.classList.remove("side-open"); input.focus(); };
+        const dl = document.createElement("a");
+        dl.href = "/api/files/" + f.id + "/download"; dl.textContent = "⬇"; dl.title = "ダウンロード";
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = async () => {
+          if (!confirm("「" + f.name + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+          try {
+            await api("DELETE", "/api/files/" + f.id);
+            attachments = attachments.filter((a) => a.id !== f.id);
+            renderChips();
+            loadFiles();
+          } catch (err) { alert(err.message); }
+        };
+        ops.append(at, dl, del);
+        li.append(t, sz, ops);
+        filesList.appendChild(li);
+      }
+    }
+    async function saveAnswer(text, btn) {
+      btn.disabled = true;
+      try {
+        const data = await api("POST", "/api/files/from-text", { text: text, conversation_id: currentId });
+        btn.textContent = "✓ 保存しました（" + data.file.name + "）";
+        loadFiles();
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message);
+      }
+    }
+    // あなたの吹き出しに、添付したファイル名を付ける
+    function addUserBubble(text, fileNames) {
+      const row = addBubble("user", text);
+      if (fileNames && fileNames.length) {
+        const a = document.createElement("div");
+        a.className = "attached";
+        a.textContent = "📎 " + fileNames.join("、");
+        row.firstChild.appendChild(a);
+      }
+      return row;
+    }
+    const list = document.getElementById("list");
+    const log = document.getElementById("log");
+    const input = document.getElementById("input");
+    const send = document.getElementById("send");
+    const convs = document.getElementById("convs");
+
+    // サーバーとやり取りする共通の処理（エラー時は日本語のメッセージを投げる）
+    async function api(method, url, body) {
+      const res = await fetch(url, {
+        method: method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = { error: res.status === 503 || res.status === 504
+          ? "回答に時間がかかりすぎました（30秒まで）。質問を短くするか、もう一度送ってください。"
+          : "通信エラーが起きました（" + res.status + "）。" };
+      }
+      if (res.status === 401 && data.login) {
+        location.href = "/login";  // ログインが切れたらログイン画面へ
+        throw new Error("ログインし直してください。");
+      }
+      if (!res.ok) throw new Error(data.error || "エラーが起きました。");
+      return data;
+    }
+
+    function showEmpty() {
+      list.innerHTML = '<p class="empty">メッセージを入力して、会話を始めましょう。</p>';
+    }
+
+    // 吹き出しを1つ追加する（html はサーバーで安全に変換済みの AI の回答）
+    function addBubble(kind, text, html) {
+      const empty = list.querySelector(".empty");
+      if (empty) empty.remove();
+      const row = document.createElement("div");
+      row.className = "msg " + kind;
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      if (html) {
+        bubble.classList.add("md");
+        bubble.innerHTML = html;
+      } else {
+        bubble.textContent = text;
+      }
+      row.appendChild(bubble);
+      list.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+      return row;
+    }
+
+    // 左の会話一覧を読み込み直す
+    async function loadList() {
+      let data;
+      try {
+        const pid = currentProject();
+        data = await api("GET", "/api/conversations" + (pid ? "?project_id=" + pid : ""));
+      } catch (err) {
+        convs.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "side-empty";
+        li.textContent = err.message;
+        convs.appendChild(li);
+        return;
+      }
+      convs.innerHTML = "";
+      if (data.conversations.length === 0) {
+        const li = document.createElement("li");
+        li.className = "side-empty";
+        li.textContent = "まだ会話はありません";
+        convs.appendChild(li);
+      }
+      for (const c of data.conversations) {
+        const li = document.createElement("li");
+        li.dataset.id = c.id;
+        if (c.id === currentId) li.classList.add("active");
+        const t = document.createElement("span");
+        t.className = "t";
+        t.textContent = c.title;
+        t.title = c.title;
+        const ops = document.createElement("span");
+        ops.className = "ops";
+        const rn = document.createElement("button");
+        rn.type = "button"; rn.textContent = "✎"; rn.title = "タイトルを変更";
+        rn.onclick = (e) => { e.stopPropagation(); renameConv(c.id, c.title); };
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "🗑"; del.title = "削除";
+        del.onclick = (e) => { e.stopPropagation(); deleteConv(c.id, c.title); };
+        ops.append(rn, del);
+        li.append(t, ops);
+        li.onclick = () => openConv(c.id);
+        convs.appendChild(li);
+      }
+    }
+
+    // 会話を開く
+    async function openConv(id) {
+      document.body.classList.remove("side-open");
+      currentId = id;
+      list.innerHTML = "";
+      addBubble("assistant thinking", "読み込み中…");
+      try {
+        const data = await api("GET", "/api/conversations/" + id);
+        list.innerHTML = "";
+        for (const m of data.messages) {
+          if (m.role === "user") {
+            addUserBubble(m.text, (m.files || []).map((f) => f.name));
+          } else {
+            const row = addBubble(m.role, m.text, m.html);
+            if (m.cost_jpy !== undefined) addMeta(row, m.cost_jpy, m.model_name, m.text, m.agent_name, m.tools_used);
+          }
+        }
+        if (data.messages.length === 0) showEmpty();
+        setModel(data.model_id);
+        setAgent(data.auto_route ? "auto" : data.agent_id);
+        convTotal = data.total_jpy || 0;
+        showConvTotal();
+        showProjectLabel(data.project_id);
+      } catch (err) {
+        list.innerHTML = "";
+        addBubble("error", err.message);
+        currentId = null;
+        showConvTotal();
+      }
+      markActive();
+      input.focus();
+    }
+
+    function markActive() {
+      for (const li of convs.querySelectorAll("li")) {
+        li.classList.toggle("active", li.dataset.id === currentId);
+      }
+    }
+
+    function newConv() {
+      document.body.classList.remove("side-open");
+      currentId = null;
+      convTotal = 0;
+      showConvTotal();
+      showProjectLabel(currentProject());
+      setModel(DEFAULT_MODEL);
+      const proj = projectsCache.find((x) => x.id === currentProject());
+      setAgent(proj ? proj.default_agent_id : "");
+      showEmpty();
+      markActive();
+      input.focus();
+    }
+
+    async function renameConv(id, oldTitle) {
+      const title = prompt("新しいタイトルを入力してください", oldTitle);
+      if (title === null || !title.trim() || title === oldTitle) return;
+      try {
+        await api("PATCH", "/api/conversations/" + id, { title: title.trim() });
+        await loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function deleteConv(id, title) {
+      if (!confirm("「" + title + "」を削除しますか？\nこの操作は元に戻せません。")) return;
+      try {
+        await api("DELETE", "/api/conversations/" + id);
+        if (id === currentId) newConv();
+        await loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function sendMessage() {
+      const text = input.value.trim();
+      if (!text || send.disabled) return;
+      if (attachments.some((a) => a.uploading)) { alert("アップロードが終わるまでお待ちください。"); return; }
+      const sending = attachments.slice();
+      input.value = "";
+      const mine = addUserBubble(text, sending.map((a) => a.name));
+      const thinking = addBubble("assistant thinking", "考え中…");
+      let answer = null;  // 回答の吹き出し（最初の文字が届いたら作る）
+      let toolNote = null;  // 「🔧 〇〇を使っています…」の表示
+      let routeNote = null;  // 「🧭 〇〇に任せました」の表示（おまかせのとき）
+      send.disabled = true;
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversation_id: currentId, text: text, model_id: modelSel.value,
+            file_ids: sending.map((a) => a.id),
+            project_id: currentId ? null : currentProject(),
+            agent_id: agentSel.value || null,
+          }),
+        });
+        // 回答が始まる前のエラー（ログイン切れ、入力の誤りなど）
+        if (!res.ok || !res.body) {
+          let data = {};
+          try { data = await res.json(); } catch (e) { data = { error: "通信エラーが起きました（" + res.status + "）。" }; }
+          if (res.status === 401 && data.login) { location.href = "/login"; return; }
+          throw new Error(data.error || "エラーが起きました。");
+        }
+        // 回答を1行ずつ（少しずつ）受け取って表示する
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "", reply = "", done = null;
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          let nl;
+          while ((nl = buffer.indexOf("\n")) >= 0) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (!line) continue;
+            const ev = JSON.parse(line);
+            if (ev.type === "delta") {
+              if (!answer) { thinking.remove(); answer = addBubble("assistant", ""); }
+              reply += ev.text;
+              answer.firstChild.textContent = reply;  // 届いた分をそのまま表示
+              log.scrollTop = log.scrollHeight;
+            } else if (ev.type === "route") {
+              const note = document.createElement("div");
+              note.className = "tooluse";
+              note.textContent = ev.agent_name
+                ? "🧭 " + ev.agent_name + "に任せました" + (ev.reason ? "（" + ev.reason + "）" : "")
+                : "🧭 エージェントなしで答えます" + (ev.reason ? "（" + ev.reason + "）" : "");
+              thinking.before(note);
+              routeNote = note;
+            } else if (ev.type === "tool") {
+              if (!toolNote) { toolNote = document.createElement("div"); toolNote.className = "tooluse"; }
+              toolNote.textContent = "🔧 " + ev.name + "を使っています…";
+              if (answer) list.appendChild(toolNote); else thinking.before(toolNote);
+              log.scrollTop = log.scrollHeight;
+            } else if (ev.type === "error") {
+              throw new Error(ev.error);
+            } else if (ev.type === "done") {
+              done = ev;
+            }
+          }
+        }
+        if (toolNote) toolNote.remove();
+        if (!done) throw new Error("通信が途中で切れました。もう一度送ってください。");
+        // 全部届いたら、見出しや箇条書きをきれいに表示し直す
+        thinking.remove();
+        if (!answer) answer = addBubble("assistant", "");
+        const bubble = answer.firstChild;
+        bubble.classList.add("md");
+        bubble.innerHTML = done.reply_html;
+        if (!currentId) currentId = done.conversation_id;  // 新しい会話が保存された
+        addMeta(answer, done.cost_jpy, done.model_name, done.reply || reply, done.agent_name, done.tools_used);
+        attachments = [];  // 送ったので添付を空にする
+        renderChips();
+        convTotal = done.conversation_jpy;
+        showConvTotal();
+        const budget = Number(document.getElementById("u-month").dataset.budget || 0);
+        if (budget) showMonth(done.month_jpy, budget);
+        await loadList();
+      } catch (err) {
+        thinking.remove();
+        if (toolNote) toolNote.remove();
+        if (routeNote) routeNote.remove();
+        if (answer) answer.remove();
+        mine.remove();
+        input.value = text;  // もう一度送れるように、入力欄に戻す
+        addBubble("error", err.message || "通信エラーが起きました。");
+      } finally {
+        send.disabled = false;
+        input.focus();
+      }
+    }
+
+    document.getElementById("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendMessage();
+    });
+    // Enter で送信（日本語の変換中の Enter と Shift + Enter は送信しない）
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+    document.getElementById("new").addEventListener("click", newConv);
+    const filePick = document.getElementById("filepick");
+    document.getElementById("attach").addEventListener("click", () => filePick.click());
+    filePick.addEventListener("change", () => {
+      const picked = Array.from(filePick.files);
+      filePick.value = "";
+      if (picked.length) uploadFiles(picked);
+    });
+    function showTab(which) {
+      document.body.classList.toggle("show-files", which === "files");
+      document.body.classList.toggle("show-agents", which === "agents");
+      document.body.classList.toggle("show-skills", which === "skills");
+      document.getElementById("tab-skills").classList.toggle("on", which === "skills");
+      if (which === "skills") loadSkills();
+      document.getElementById("tab-convs").classList.toggle("on", which === "convs");
+      document.getElementById("tab-files").classList.toggle("on", which === "files");
+      document.getElementById("tab-agents").classList.toggle("on", which === "agents");
+      if (which === "files") loadFiles();
+      if (which === "agents") loadAgents();
+    }
+    document.getElementById("tab-convs").addEventListener("click", () => showTab("convs"));
+    document.getElementById("tab-files").addEventListener("click", () => showTab("files"));
+    document.getElementById("tab-agents").addEventListener("click", () => showTab("agents"));
+    document.getElementById("tab-skills").addEventListener("click", () => showTab("skills"));
+    document.getElementById("menu").addEventListener("click", (e) => {
+      e.stopPropagation();
+      document.body.classList.toggle("side-open");
+    });
+    // スマホで会話一覧を開いているとき、チャット側を押したら閉じる
+    document.querySelector(".chat").addEventListener("click", () => {
+      document.body.classList.remove("side-open");
+    });
+
+    showEmpty();
+    loadAgents().then(() => loadProjects("")).then(loadList);
+    loadUsage();
+    loadButler();
+    input.focus();
+  </script>
+</body>
+</html>
