@@ -44,14 +44,15 @@ MODELS = [
         "output_usd": 10.00,
         "strengths": "文章、プログラム、調べもの、画像（新しくて安い）",
     },
+    # Opus 4.6 は jp. の ID がなく、global（世界のどこかで処理）だけ
     {
-        "id": "jp.anthropic.claude-opus-4-6-v1",
+        "id": "global.anthropic.claude-opus-4-6-v1",
         "name": "Claude Opus 4.6",
         "provider": "Anthropic",
         "intelligence": 5,
         "speed": 3,
-        "input_usd": 5.50,
-        "output_usd": 27.50,
+        "input_usd": 5.00,
+        "output_usd": 25.00,
         "strengths": "難しい仕事、長い文書、プログラム、画像（いま使える中でいちばん賢い）",
     },
     {
